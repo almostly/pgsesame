@@ -105,8 +105,13 @@ def build(
     prefixes: list[str] | None = None,
     me: str | None = None,
     masking_visible: bool | None = None,
+    external: set[str] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
-    """Return the spec (as data) that reproduces ``state``, and notes on what was left out."""
+    """Return the spec (as data) that reproduces ``state``, and notes on what was left out.
+
+    Masking policies named in ``external`` are written as ``external: true``,
+    without their expressions.
+    """
     redshift = engine == "redshift"
     in_scope = set(schemas or [])
     notes: list[str] = []
@@ -276,7 +281,7 @@ def build(
             "there are any"
         )
     elif masking_visible:
-        section = _masking(state, in_scope, notes)
+        section = _masking(state, in_scope, notes, external or set())
         if section["columns"]:
             spec["masking"] = section
             for column in section["columns"].values():
@@ -289,7 +294,9 @@ def build(
     return spec, sorted(set(notes))
 
 
-def _masking(state: State, in_scope: set[str], notes: list[str]) -> dict[str, Any]:
+def _masking(
+    state: State, in_scope: set[str], notes: list[str], external: set[str]
+) -> dict[str, Any]:
     """Return the masking section pgsesame's model gives what the database has.
 
     Per column: the PUBLIC attachment is ``mask``; a role or user whose winning
@@ -402,7 +409,9 @@ def _masking(state: State, in_scope: set[str], notes: list[str]) -> dict[str, An
         policy = policies.get(name)
         if policy is None or name.startswith(UNMASKED_PREFIX):
             continue
-        if len(policy.inputs) == 1 and policy.inputs[0][0] == "value":
+        if name in external:
+            written[name] = {"external": True}
+        elif len(policy.inputs) == 1 and policy.inputs[0][0] == "value":
             written[name] = {"type": policy.inputs[0][1], "using": policy.expression}
         else:
             written[name] = {"input": dict(policy.inputs), "using": policy.expression}

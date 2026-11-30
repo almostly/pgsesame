@@ -184,11 +184,16 @@ def unmasked_policy(type_name: str) -> str:
 
 
 def wanted_policies(spec: Spec, state: State) -> dict[str, CreateMaskingPolicy]:
-    """Return every policy the spec needs: its own and the pass-throughs."""
+    """Return every policy the spec creates: its own and the pass-throughs.
+
+    External policies are left out: the cluster has them, and their expressions
+    are never read into a plan.
+    """
     assert spec.masking is not None
     out = {
         name: CreateMaskingPolicy(name=name, inputs=tuple(p.inputs()), using=p.using)
         for name, p in spec.masking.policies.items()
+        if p.using is not None and not p.external
     }
     for column, c in spec.masking.columns.items():
         type_name = state.column_types.get(column)
@@ -297,7 +302,17 @@ def _wanted_attachments(
         def attach(policy: str, grantee: str, gtype: str, priority: int) -> None:
             """Add one wanted attachment of ``policy`` on this column."""
             reads = spec.masking.policies.get(policy) if spec.masking else None
-            several = reads is not None and len(reads.inputs()) > 1
+            if reads is not None and reads.external:
+                have = state.mask_policies.get(policy)
+                count = len(have.inputs) if have else 1
+                if count > 1 and len(c.inputs or []) != count:
+                    problems.append(
+                        f"masking.columns.{column}.inputs: {policy} reads {count} "
+                        "columns; list them in inputs"
+                    )
+            else:
+                count = len(reads.inputs()) if reads else 1
+            several = count > 1
             out.add(
                 Attachment(
                     policy=policy,
@@ -334,10 +349,17 @@ def plan(
 
     Managed: the policies the spec declares, pgsesame's pass-through policies, and
     every attachment on the columns the spec lists. Other policies, and
-    attachments on other columns, are left alone.
+    attachments on other columns, are left alone. An external policy is only
+    attached: it must exist, and its expression is never compared or changed.
     """
     assert spec.masking is not None
     ops: list[Operation] = []
+    external = {n for n, p in spec.masking.policies.items() if p.external}
+    for name in sorted(external - set(state.mask_policies)):
+        problems.append(
+            f"masking.policies.{name}: external, but the cluster has no such policy; "
+            "create it there first"
+        )
     want = _wanted_attachments(spec, state, grantee_type, problems)
     if problems:
         return []
@@ -420,7 +442,7 @@ def plan(
             ops.append(_detach(min(now), kind))
         ops += [_attach(a) for a in sorted(then)]
 
-    for name in sorted(set(state.mask_policies) - set(wanted)):
+    for name in sorted(set(state.mask_policies) - set(wanted) - external):
         if not name.startswith(UNMASKED_PREFIX):
             notes.append(f"masking: policy {name} isn't in the spec; left alone")
             continue

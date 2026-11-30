@@ -353,3 +353,39 @@ def test_import_of_masking_in_the_right_order_plans_nothing(db, tmp_path):
     assert ("sesame_domain", "sesame_ddm_support", "role", 0, '["email"]') in _attached(
         db
     )
+
+
+EXTERNAL = """
+version: 1
+engine: redshift
+principals:
+  sesame_ddm_pii: {type: role}
+masking:
+  policies:
+    sesame_hashed: {external: true}
+  columns:
+    sesame_ddm.customers.email:
+      mask: sesame_hashed
+      unmasked: [sesame_ddm_pii]
+"""
+
+
+def test_an_external_policy_is_attached_and_its_secret_never_shown(db, tmp_path):
+    spec = _spec(tmp_path, EXTERNAL)
+    code, out = _sesame("plan", spec)
+    assert code == 1 and "the cluster has no such policy" in out, out
+    db.execute(
+        'CREATE MASKING POLICY "sesame_hashed" WITH (value varchar(64)) '
+        "USING (sha2(value || 'the-salt', 256)::varchar(64))"
+    )
+    code, out = _sesame("apply", spec)
+    assert code == 0, out
+    assert "the-salt" not in out
+    assert ("sesame_hashed", "public", "public", 10, '["email"]') in _attached(db)
+    assert _sesame("plan", spec)[0] == 0  # its expression isn't compared
+    # a rebuild drops the attachments; the next apply puts them back
+    db.execute("DROP TABLE sesame_ddm.customers")
+    db.execute("CREATE TABLE sesame_ddm.customers (id int, email varchar(64))")
+    code, out = _sesame("apply", spec)
+    assert code == 0 and "the-salt" not in out, out
+    assert ("sesame_hashed", "public", "public", 10, '["email"]') in _attached(db)
