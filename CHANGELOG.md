@@ -11,6 +11,8 @@ versioned entries below.
 
 ## Unreleased
 
+## v0.7.0 (2026-11-30)
+
 ### Added
 
 - **Masking**: `external: true` on a Redshift masking policy: it's created on the cluster by hand (an expression with a secret in it, such as a salted hash), and pgsesame attaches it but never creates, compares or alters it, so the expression stays out of the spec, the plan and the logs. A plan fails if the cluster doesn't have it. `sesame import --external-policy NAME` writes a policy that way.
