@@ -430,3 +430,20 @@ def test_a_redshift_superuser_has_a_password():
     _parse(
         principals=principals, manage={"superusers": ["dba"]}
     )  # PostgreSQL allows it
+
+
+def test_an_external_policy_takes_no_definition():
+    problems = _problems(
+        engine="redshift",
+        masking={
+            "policies": {
+                "hashed": {"external": True, "using": "sha2(value, 256)"},
+                "bare": {"type": "int"},
+            }
+        },
+    )
+    assert problems == [
+        "masking.policies.hashed: an external policy is defined on the cluster; "
+        "give no using",
+        "masking.policies.bare: needs using (or external: true)",
+    ]

@@ -256,13 +256,28 @@ UNMASKED_PREFIX = "sesame_unmasked_"
 class MaskingPolicy(_Model):
     """A reusable mask (CREATE MASKING POLICY): its inputs and expression."""
 
+    # editors validating against `sesame schema`: using, unless it's external
+    model_config = ConfigDict(
+        json_schema_extra={
+            "anyOf": [
+                {"required": ["using"]},
+                {"required": ["external"], "properties": {"external": {"const": True}}},
+            ]
+        }
+    )
+
     type: SqlType | None = Field(
         None, description="One input, named value, of this type."
     )
     input: dict[Identifier, SqlType] | None = Field(
         None, description="Several named inputs and their types, in order."
     )
-    using: str = Field(..., description="The masked value, over the inputs.")
+    using: str | None = Field(None, description="The masked value, over the inputs.")
+    external: bool = Field(
+        False,
+        description="Created on the cluster, outside the spec (an expression with a "
+        "secret in it, say): attached, never created, compared or altered.",
+    )
 
     def inputs(self) -> list[tuple[str, str]]:
         """Return the policy's inputs as (name, type), in order."""
@@ -721,6 +736,16 @@ def _check_masking(spec: Spec) -> list[str]:
         where = f"masking.policies.{name}"
         if name.startswith(UNMASKED_PREFIX):
             problems.append(f"{where}: {UNMASKED_PREFIX}* names are pgsesame's own")
+        if policy.external:
+            given = [k for k in ("type", "input", "using") if getattr(policy, k)]
+            if given:
+                problems.append(
+                    f"{where}: an external policy is defined on the cluster; "
+                    f"give no {', '.join(given)}"
+                )
+            continue
+        if policy.using is None:
+            problems.append(f"{where}: needs using (or external: true)")
         if (policy.type is None) == (policy.input is None):
             problems.append(f"{where}: give type (one input) or input (several)")
         elif policy.input is not None and not policy.input:
@@ -737,8 +762,10 @@ def _check_masking(spec: Spec) -> list[str]:
             policy = masking.policies.get(name)
             if policy is None:
                 problems.append(f"{where}.{key}: {name} is not a declared policy")
-            elif len(policy.inputs()) > 1 and len(c.inputs or []) != len(
-                policy.inputs()
+            elif (
+                not policy.external
+                and len(policy.inputs()) > 1
+                and len(c.inputs or []) != len(policy.inputs())
             ):
                 problems.append(
                     f"{where}.inputs: {name} reads {len(policy.inputs())} columns; "

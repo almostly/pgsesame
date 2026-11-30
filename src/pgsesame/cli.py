@@ -827,6 +827,12 @@ def import_spec(
     prefix: list[str] = typer.Option(
         [], "--prefix", help="Only roles named so (repeat); written as manage.prefixes."
     ),
+    external: list[str] = typer.Option(
+        [],
+        "--external-policy",
+        help="A masking policy to write as external: true, without its expression "
+        "(repeat).",
+    ),
     out: Path | None = typer.Option(
         None,
         "--out",
@@ -897,7 +903,16 @@ def import_spec(
         raise typer.Exit(1)
     (me,) = db.rows("select current_user")[0]
     visible = masking.read_policies(db, state) if engine == "redshift" else None
-    spec_data, notes = importer.build(state, engine, schema, prefix, me, visible)
+    unknown = sorted(set(external) - set(state.mask_policies))
+    if unknown:  # a misspelled name would write the real policy's expression
+        err.print(
+            f"[error]✗[/error] --external-policy: no masking policy "
+            f"{escape(', '.join(unknown))} on this cluster"
+        )
+        raise typer.Exit(1)
+    spec_data, notes = importer.build(
+        state, engine, schema, prefix, me, visible, set(external)
+    )
     text = importer.dump(spec_data, _where(options, db))
     try:
         spec.parse(spec_data)  # what it writes, it can read

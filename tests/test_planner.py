@@ -1965,3 +1965,62 @@ def test_an_admin_the_spec_manages_isnt_made_a_member_behind_its_back():
     plan = planner.make(loaded, _admin_state())
     assert plan.operations == []
     assert any(n.startswith("etl: can't act as it as this user") for n in plan.notes)
+
+
+EXTERNAL = {
+    "policies": {"hashed": {"external": True}},
+    "columns": {"crm.c.email": {"mask": "hashed", "unmasked": ["pii"]}},
+}
+
+
+def test_an_external_policy_is_attached_never_created_or_altered():
+    # its expression holds a secret: it lives on the cluster, not in the spec
+    secret = _policy("hashed", "sha2(value || 'salt', 256)")
+    state = _masked_state(policies=[secret])
+    differs = {"hashed": _policy("hashed", "anything else")}  # never compared
+    plan = planner.make(_masking_spec(EXTERNAL), state, masks=differs)
+    assert [type(op).__name__ for op in plan.operations] == [
+        "CreateMaskingPolicy",  # the pass-through, pgsesame's own
+        "AttachMaskingPolicy",
+        "AttachMaskingPolicy",
+    ]
+    created = plan.operations[0]
+    assert isinstance(created, CreateMaskingPolicy)
+    assert created.name == "sesame_unmasked_varchar_64"
+    assert not any("salt" in op.statement().as_string() for op in plan.operations)
+    assert not any("hashed" in note for note in plan.notes)  # not "left alone"
+
+
+def test_an_external_policy_must_exist_on_the_cluster():
+    with pytest.raises(planner.PlanError) as err:
+        planner.make(_masking_spec(EXTERNAL), _masked_state(), masks={})
+    assert err.value.problems == [
+        "masking.policies.hashed: external, but the cluster has no such policy; "
+        "create it there first"
+    ]
+
+
+def test_an_external_policy_reading_several_columns_needs_inputs():
+    two = MaskPolicy("hashed", (("a", "int"), ("b", "int")), "x", "int")
+    with pytest.raises(planner.PlanError) as err:
+        planner.make(_masking_spec(EXTERNAL), _masked_state(policies=[two]), masks={})
+    assert err.value.problems[0] == (
+        "masking.columns.crm.c.email.inputs: hashed reads 2 columns; list them in inputs"
+    )
+
+
+def test_import_writes_an_external_policy_without_its_expression():
+    from pgsesame import importer
+
+    secret = _policy("hashed", "sha2(value || 'salt', 256)")
+    state = _masked_state([_attachment("hashed", "public", 10, "public")], [secret])
+    written, _ = importer.build(
+        state, "redshift", masking_visible=True, external={"hashed"}
+    )
+    assert written["masking"]["policies"] == {"hashed": {"external": True}}
+    assert "salt" not in importer.dump(written, "here")
+
+
+def test_the_schema_wants_using_unless_a_policy_is_external():
+    schema = spec.Spec.model_json_schema()
+    assert schema["$defs"]["MaskingPolicy"]["anyOf"][0] == {"required": ["using"]}
