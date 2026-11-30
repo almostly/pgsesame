@@ -113,13 +113,16 @@ def test_redshift_refuses_names_it_would_fold_to_lower_case():
                 "privileges": {"tables": {"select": ["Sales.t"]}},
             },
             "IAMR:Etl-TaskRole-AbC1": {"type": "user"},  # named by Redshift: kept
+            "awsidc:Auditor@example.com": {"type": "user"},  # Identity Center: kept
+            "my-idp:Finance": {"type": "role"},  # a namespace with a hyphen: kept
         },
-        manage={"schemas": ["Sales"]},
+        manage={"schemas": ["Sales", "x:Sales"]},  # a schema isn't federated
     )
     assert [p.split(": ", 2)[:2] for p in problems] == [
         ["principals.Analyst", "Analyst"],
         ["principals.Analyst.privileges.tables", "Sales.t"],
         ["manage.schemas", "Sales"],
+        ["manage.schemas", "x:Sales"],
     ]
     assert "it would be analyst; write it that way" in problems[0]
     _parse(principals={"Analyst": {"type": "role"}})  # PostgreSQL keeps the case
