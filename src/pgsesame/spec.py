@@ -613,23 +613,26 @@ def _check_written(spec: Spec) -> list[str]:
     ]
 
 
-def _folded(name: str) -> bool:
-    """Return whether Redshift would store ``name`` in lower case, unlike written.
+_FEDERATED = re.compile(r"^[\w-]+:")
 
-    Redshift folds identifiers, quoted or not, to lower case unless
-    enable_case_sensitive_identifier is on. Federated users and roles are named by
-    Redshift itself, with a namespace prefix, and keep their case: IAM users and
-    roles (IAM:..., IAMR:...), and Identity Center or identity provider users and
-    groups (awsidc:..., or whatever namespace the application was given).
+
+def _federated(name: str) -> bool:
+    """Return whether ``name`` is a federated user or group, which Redshift names.
+
+    Redshift names these itself, with a namespace prefix, and keeps their case: IAM
+    users and roles (IAM:..., IAMR:...), and Identity Center or identity provider
+    users and groups (awsidc:..., or whatever namespace the application was given).
     """
-    return name != name.lower() and not _FEDERATED.match(name)
-
-
-_FEDERATED = re.compile(r"^\w+:")
+    return bool(_FEDERATED.match(name))
 
 
 def _check_case(spec: Spec) -> list[str]:
-    """On Redshift, refuse a name with upper-case letters, which Redshift folds."""
+    """On Redshift, refuse a name with upper-case letters, which Redshift folds.
+
+    Redshift folds identifiers, quoted or not, to lower case unless
+    enable_case_sensitive_identifier is on. A federated principal keeps its case.
+    """
+    principals = [*spec.principals, *(rule.owner for rule in spec.default_privileges)]
     named: list[tuple[str, str]] = []
     for name, p in spec.principals.items():
         where = f"principals.{name}"
@@ -660,7 +663,7 @@ def _check_case(spec: Spec) -> list[str]:
         f"enable_case_sensitive_identifier is on), so it would be {name.lower()}; "
         "write it that way"
         for where, name in named
-        if _folded(name)
+        if name != name.lower() and not (name in principals and _federated(name))
     ]
 
 
