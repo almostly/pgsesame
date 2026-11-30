@@ -11,6 +11,12 @@ versioned entries below.
 
 ## Unreleased
 
+## v0.6.1 (2026-11-30)
+
+### Fixed
+
+- **Spec**: on Redshift, the case check refused federated users and groups that Redshift names in mixed case, such as Identity Center's `awsidc:Auditor@example.com`. Only `IAM:` and `IAMR:` were exempt, so such a user had to be written in lower case, didn't match, and apply tried to create it again. A principal whose name has a namespace prefix now keeps its case.
+
 ## v0.6.0 (2026-11-06)
 
 ### Fixed
