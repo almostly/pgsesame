@@ -14,6 +14,7 @@ same structure.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Annotated, Any, Literal, get_args
 
@@ -616,10 +617,15 @@ def _folded(name: str) -> bool:
     """Return whether Redshift would store ``name`` in lower case, unlike written.
 
     Redshift folds identifiers, quoted or not, to lower case unless
-    enable_case_sensitive_identifier is on. IAM users and roles (IAM:..., IAMR:...)
-    are named by Redshift itself and keep their case.
+    enable_case_sensitive_identifier is on. Federated users and roles are named by
+    Redshift itself, with a namespace prefix, and keep their case: IAM users and
+    roles (IAM:..., IAMR:...), and Identity Center or identity provider users and
+    groups (awsidc:..., or whatever namespace the application was given).
     """
-    return name != name.lower() and not name.startswith(("IAM:", "IAMR:"))
+    return name != name.lower() and not _FEDERATED.match(name)
+
+
+_FEDERATED = re.compile(r"^\w+:")
 
 
 def _check_case(spec: Spec) -> list[str]:

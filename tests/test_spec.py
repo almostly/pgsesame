@@ -113,6 +113,7 @@ def test_redshift_refuses_names_it_would_fold_to_lower_case():
                 "privileges": {"tables": {"select": ["Sales.t"]}},
             },
             "IAMR:Etl-TaskRole-AbC1": {"type": "user"},  # named by Redshift: kept
+            "awsidc:Auditor@example.com": {"type": "user"},  # Identity Center: kept
         },
         manage={"schemas": ["Sales"]},
     )
