@@ -1977,7 +1977,8 @@ def test_an_external_policy_is_attached_never_created_or_altered():
     # its expression holds a secret: it lives on the cluster, not in the spec
     secret = _policy("hashed", "sha2(value || 'salt', 256)")
     state = _masked_state(policies=[secret])
-    plan = planner.make(_masking_spec(EXTERNAL), state, masks={})
+    differs = {"hashed": _policy("hashed", "anything else")}  # never compared
+    plan = planner.make(_masking_spec(EXTERNAL), state, masks=differs)
     assert [type(op).__name__ for op in plan.operations] == [
         "CreateMaskingPolicy",  # the pass-through, pgsesame's own
         "AttachMaskingPolicy",
@@ -2018,3 +2019,8 @@ def test_import_writes_an_external_policy_without_its_expression():
     )
     assert written["masking"]["policies"] == {"hashed": {"external": True}}
     assert "salt" not in importer.dump(written, "here")
+
+
+def test_the_schema_wants_using_unless_a_policy_is_external():
+    schema = spec.Spec.model_json_schema()
+    assert schema["$defs"]["MaskingPolicy"]["anyOf"][0] == {"required": ["using"]}

@@ -256,6 +256,16 @@ UNMASKED_PREFIX = "sesame_unmasked_"
 class MaskingPolicy(_Model):
     """A reusable mask (CREATE MASKING POLICY): its inputs and expression."""
 
+    # editors validating against `sesame schema`: using, unless it's external
+    model_config = ConfigDict(
+        json_schema_extra={
+            "anyOf": [
+                {"required": ["using"]},
+                {"required": ["external"], "properties": {"external": {"const": True}}},
+            ]
+        }
+    )
+
     type: SqlType | None = Field(
         None, description="One input, named value, of this type."
     )
