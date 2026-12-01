@@ -620,8 +620,8 @@ permissions.yaml`); `plan` exits 2 when it has changes.
 
 An agent can manage permissions with pgsesame the same way a person does: edit
 the spec, plan, and leave apply to a reviewer. `plan` exits 0 when the database
-matches, 2 when there are changes and 1 on errors, and each error names the
-spec entry at fault. A saved change set (`plan -o`) is what a person reviews,
+matches, 2 when there are changes and 1 on errors, and an error in the spec
+names the entry at fault. A saved change set (`plan -o`) is what a person reviews,
 and `apply --only-change-set` runs exactly that file. Revokes, drops, owner
 changes and superuser access stay skipped unless someone passes their
 `--allow-` flag.
