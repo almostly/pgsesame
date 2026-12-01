@@ -4,7 +4,8 @@
 pgsesame and the database could pose as it and read the password or token.
 ``verify-full`` checks the certificate against trusted roots and the host name.
 The roots are certifi's (the public authorities: Redshift's, Aurora DSQL's,
-RDS Proxy's) and Amazon RDS's own, which RDS and Aurora instances use.
+RDS Proxy's), Amazon RDS's own, which RDS and Aurora instances use, and
+Supabase's (Supabase Root 2021 CA), which signs its databases and poolers.
 """
 
 from __future__ import annotations
@@ -15,7 +16,8 @@ from functools import cache
 from pathlib import Path
 
 LOCAL = ("localhost", "127.0.0.1", "::1")
-RDS_BUNDLE = Path(__file__).parent / "certs" / "rds-global-bundle.pem"
+CERTS = Path(__file__).parent / "certs"
+BUNDLES = ("rds-global-bundle.pem", "supabase-prod-ca-2021.pem")
 VERIFIED = ("verify-ca", "verify-full")
 
 
@@ -26,10 +28,11 @@ def local(host: str | None) -> bool:
 
 @cache
 def roots() -> str:
-    """Return a file with the public roots and Amazon RDS's, written once."""
+    """Return a file with the public roots, Amazon RDS's and Supabase's, written once."""
     import certifi
 
-    text = Path(certifi.where()).read_text() + "\n" + RDS_BUNDLE.read_text()
+    files = [Path(certifi.where()), *(CERTS / name for name in BUNDLES)]
+    text = "\n".join(f.read_text() for f in files)
     with tempfile.NamedTemporaryFile(
         "w", prefix="pgsesame-roots-", suffix=".pem", delete=False
     ) as f:

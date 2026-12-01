@@ -186,11 +186,13 @@ default = "staging"
 host = "db.staging.example.com"
 user = "admin"
 database = "app"
-sslmode = "require"
 password_env = "STAGING_DB_PASSWORD"
 ```
 
 The same file then serves CI, with `STAGING_DB_PASSWORD` as a repository secret.
+A remote target's certificate is checked (`sslmode = "verify-full"`) against the
+public roots, Amazon RDS's and Supabase's; a server with its own CA takes
+`sslrootcert`.
 `SESAME_DSN` and the standard `PG*` variables keep working too.
 
 ```bash

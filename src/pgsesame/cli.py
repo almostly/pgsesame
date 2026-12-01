@@ -974,7 +974,8 @@ def login(
     sslrootcert: str | None = typer.Option(
         None,
         "--sslrootcert",
-        help="The server's CA certificate (default: the public roots and Amazon RDS's).",
+        help="The server's CA certificate (default: the public roots, Amazon RDS's "
+        "and Supabase's).",
     ),
     iam: bool = typer.Option(
         False, "--iam", help="Redshift: temporary IAM credentials, no password."
@@ -1088,8 +1089,7 @@ def login(
             )
             raise typer.Exit(1) from None
         host, port, user = found.host, port or found.port, user or found.user
-        # Supabase signs with its own CA: verify-full needs --sslrootcert with it
-        sslmode = sslmode or ("verify-full" if sslrootcert else "require")
+        sslmode = sslmode or "verify-full"  # Supabase's CA is in tls.py's roots
         if not found.pooled:
             console.print(
                 f"[muted]{escape(host)} is IPv6 only; with {supabase.TOKEN} set, "
