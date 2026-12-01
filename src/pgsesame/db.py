@@ -39,7 +39,14 @@ class PartiallyApplied(StatementFailed):
 
 
 # one lock per database: applies on other databases of the server don't wait
-LOCK = sql.SQL("hashtext('pgsesame apply'), hashtext(current_database())")
+TRY_LOCK = (
+    b"select pg_try_advisory_xact_lock("
+    b"hashtext('pgsesame apply'), hashtext(current_database()))"
+)
+LOCK = (
+    b"select pg_advisory_xact_lock("
+    b"hashtext('pgsesame apply'), hashtext(current_database()))"
+)
 LOCK_WAIT = "10min"
 
 
@@ -161,19 +168,16 @@ class Database:
         for up to ``LOCK_WAIT``.
         """
         with self.conn.transaction(), self.conn.cursor() as cur:
-            cur.execute(sql.SQL("select pg_try_advisory_xact_lock({})").format(LOCK))
+            cur.execute(TRY_LOCK)
             row = cur.fetchone()
             if not (row and row[0]):
                 waiting()
+                # set_config(..., true) is SET LOCAL, with the value as a parameter
                 cur.execute(
-                    sql.SQL("set local lock_timeout = {}").format(
-                        sql.Literal(LOCK_WAIT)
-                    )
+                    b"select set_config('lock_timeout', %s, true)", (LOCK_WAIT,)
                 )
                 try:
-                    cur.execute(
-                        sql.SQL("select pg_advisory_xact_lock({})").format(LOCK)
-                    )
+                    cur.execute(LOCK)
                 except psycopg.errors.LockNotAvailable:
                     raise LockTimeout(LOCK_WAIT) from None
                 cur.execute(b"set local lock_timeout to default")
