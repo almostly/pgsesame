@@ -586,7 +586,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: plan
-        uses: almostly/pgsesame@v0.8.1
+        uses: almostly/pgsesame@v0.8.2
         with: {command: plan, spec: permissions.yaml}
 
   apply:
@@ -596,7 +596,7 @@ jobs:
     environment: production
     env: {SESAME_DSN: "${{ secrets.SESAME_DSN }}"}
     steps:
-      - uses: almostly/pgsesame@v0.8.1
+      - uses: almostly/pgsesame@v0.8.2
         with: {command: apply, change-set-sha256: "${{ needs.plan.outputs.sha256 }}"}
 ```
 
