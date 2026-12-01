@@ -343,6 +343,7 @@ def test_a_supabase_login_finds_the_session_pooler(keychain, tmp_path, monkeypat
 
     monkeypatch.setattr(supabase.urllib.request, "urlopen", urlopen)
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv(supabase.TOKEN, raising=False)  # a token of yours: the pooler
     args = ["login", "sb", "--supabase", ref, "--password-env", "PW", "--no-check"]
 
     # without a token: the direct connection, which is IPv6 only
