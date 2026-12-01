@@ -1,10 +1,20 @@
 # keeps the actions' pinned commits current (pinned by SHA: a moved tag can't
 # swap the code that runs with publishing credentials)
+# major versions are upgraded by hand; security updates still come through
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule: {interval: weekly}
+    ignore:
+      - dependency-name: "*"
+        update-types: [version-update:semver-major]
   - package-ecosystem: docker
     directory: /
     schedule: {interval: weekly}
+    ignore:
+      - dependency-name: "*"
+        update-types: [version-update:semver-major]
+      # 3.12-slim keeps getting new digests; a new Python version is a choice
+      - dependency-name: python
+        update-types: [version-update:semver-minor]
