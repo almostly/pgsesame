@@ -12,6 +12,8 @@ def test_a_remote_server_is_verified_and_this_machine_isnt(monkeypatch):
     assert remote["sslmode"] == "verify-full"
     roots = Path(remote["sslrootcert"]).read_text()
     assert roots.count("BEGIN CERTIFICATE") > 100  # public roots and Amazon RDS's
+    supabase = (tls.CERTS / "supabase-prod-ca-2021.pem").read_text().strip()
+    assert supabase in roots
     assert tls.settings("localhost") == {"sslmode": "prefer"}
     assert tls.settings("db.example.com", "require") == {"sslmode": "require"}
     mine = tls.settings("db.example.com", "verify-ca", "/my/ca.pem")

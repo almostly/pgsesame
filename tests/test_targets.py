@@ -352,7 +352,7 @@ def test_a_supabase_login_finds_the_session_pooler(keychain, tmp_path, monkeypat
     assert (saved.host, saved.user, saved.sslmode) == (
         f"db.{ref}.supabase.co",
         "postgres",
-        "require",
+        "verify-full",  # Supabase's CA is one of pgsesame's roots
     )
     assert asked == []
 
