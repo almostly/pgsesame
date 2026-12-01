@@ -219,6 +219,18 @@ class DefaultPrivilege(_Model):
 TableName = Annotated[str, StringConstraints(pattern=rf"^{_SCHEMA}\.{_PART}$")]
 
 
+def one_expression(text: str) -> str:
+    """Return ``text``, or raise ValueError if it could end a statement.
+
+    A policy expression goes into its statement as SQL. A semicolon, even one in a
+    string, could end that statement and start another, which would run as the
+    connected user: plan runs these statements as probes, before any review.
+    """
+    if ";" in text:
+        raise ValueError("an expression can't contain ';'")
+    return text
+
+
 class RlsPolicy(_Model):
     """One row-level security policy (CREATE POLICY)."""
 
@@ -706,6 +718,9 @@ def _check_rls(spec: Spec) -> list[str]:
                 problems.append(f"{where}: insert policies take no using")
             if not (policy.using or policy.with_check):
                 problems.append(f"{where}: needs using or with_check")
+            for key in ("using", "with_check"):
+                if ";" in (getattr(policy, key) or ""):
+                    problems.append(f"{where}.{key}: an expression can't contain ';'")
     return problems
 
 
@@ -746,6 +761,8 @@ def _check_masking(spec: Spec) -> list[str]:
             continue
         if policy.using is None:
             problems.append(f"{where}: needs using (or external: true)")
+        elif ";" in policy.using:
+            problems.append(f"{where}.using: an expression can't contain ';'")
         if (policy.type is None) == (policy.input is None):
             problems.append(f"{where}: give type (one input) or input (several)")
         elif policy.input is not None and not policy.input:

@@ -1,0 +1,10 @@
+# keeps the actions' pinned commits current (pinned by SHA: a moved tag can't
+# swap the code that runs with publishing credentials)
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: weekly}
+  - package-ecosystem: docker
+    directory: /
+    schedule: {interval: weekly}

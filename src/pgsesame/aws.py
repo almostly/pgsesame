@@ -126,13 +126,15 @@ def iam_database(
         raise ValueError("--iam needs --cluster or --workgroup")
     from psycopg.conninfo import make_conninfo
 
+    from pgsesame import tls
+
     dsn = make_conninfo(
         host=endpoint["address"],
         port=endpoint["port"],
         dbname=database,
         user=user,
         password=password,
-        sslmode="require",
+        **tls.settings(endpoint["address"]),
     )
     return Database(SecretStr(dsn))
 
@@ -438,13 +440,15 @@ def rds_iam_database(
     )
     from psycopg.conninfo import make_conninfo
 
+    from pgsesame import tls
+
     dsn = make_conninfo(
         host=endpoint.host,
         port=port or endpoint.port,
         dbname=database,
         user=user,
         password=token,
-        sslmode="require",
+        **tls.settings(endpoint.host),
     )
     return Database(SecretStr(dsn))
 
@@ -585,7 +589,9 @@ def dsql_database(
     )
     from psycopg.conninfo import make_conninfo
 
+    from pgsesame import tls
+
     dsn = make_conninfo(
-        host=host, dbname="postgres", user=user, password=token, sslmode="require"
+        host=host, dbname="postgres", user=user, password=token, **tls.settings(host)
     )
     return DsqlDatabase(SecretStr(dsn))

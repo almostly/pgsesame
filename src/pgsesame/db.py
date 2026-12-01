@@ -83,6 +83,14 @@ class Database:
         """Return the name of the connected database."""
         return self.conn.info.dbname
 
+    def tls_warning(self) -> str | None:
+        """Return a warning when the server's certificate wasn't verified."""
+        from pgsesame import tls
+
+        options = {o.keyword.decode(): o.val for o in self.conn.pgconn.info}
+        mode = (options.get("sslmode") or b"prefer").decode()
+        return tls.warning(self.conn.info.host, mode)
+
     @property
     def target(self) -> str:
         """Return the connection as pgcli shows it: ``user@host:database``."""

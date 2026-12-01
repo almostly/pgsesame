@@ -47,10 +47,10 @@ jobs:
     env:
       PGSESAME_TEST_DSN: postgresql://sesame:sesame@localhost:5432/sesame
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5
 
       - name: Install the project
         run: uv sync --locked --python ${{ matrix.python }}
@@ -89,18 +89,18 @@ jobs:
       # AWS sign-in and pulls anonymously
       SIGNED_IN: ${{ vars.ECR_PUBLIC_ROLE_ARN != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
       - name: Sign in to AWS
         if: env.SIGNED_IN == 'true'
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a  # v4
         with:
           role-to-assume: ${{ vars.ECR_PUBLIC_ROLE_ARN }}
           aws-region: us-east-1  # ECR Public's sign-in is in us-east-1
 
       - name: Log in to ECR Public
         if: env.SIGNED_IN == 'true'
-        uses: aws-actions/amazon-ecr-login@v2
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783  # v2
         with:
           registry-type: public
 
@@ -113,7 +113,7 @@ jobs:
           "$IMAGE"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5
 
       - name: Install the project
         run: uv sync --locked
@@ -149,7 +149,7 @@ jobs:
     env:
       SESAME_DSN: postgresql://sesame:sesame@localhost:5432/sesame
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
       - name: A schema to grant on
         run: psql "$SESAME_DSN" -c "CREATE SCHEMA app; CREATE TABLE app.t (id int)"
@@ -168,11 +168,26 @@ jobs:
           TO_ADD: ${{ steps.plan.outputs.to-add }}
         run: test "$HAS_CHANGES" = true && test "$TO_ADD" = 5
 
+      - name: A change set other than the plan's is refused
+        id: tampered
+        continue-on-error: true
+        uses: ./
+        with:
+          command: apply
+          package: .
+          change-set-sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+
+      - name: It was refused
+        env:
+          OUTCOME: ${{ steps.tampered.outcome }}
+        run: test "$OUTCOME" = failure
+
       - name: Apply the change set
         uses: ./
         with:
           command: apply
           package: .
+          change-set-sha256: ${{ steps.plan.outputs.change-set-sha256 }}
 
       - name: Plan again (nothing expected)
         id: again

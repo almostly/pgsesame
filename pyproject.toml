@@ -18,6 +18,7 @@ classifiers = [
 ]
 dependencies = [
     "psycopg[binary]>=3.1",
+    "certifi>=2024.2.2",  # roots to verify servers' certificates with (tls.py)
     "pydantic>=2.6",
     "keyring>=25",  # sesame login: passwords in the OS keychain, never in a file
     "tomli>=2; python_version < '3.11'",  # reading targets.toml on Python 3.10

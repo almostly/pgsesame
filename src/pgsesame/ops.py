@@ -14,9 +14,9 @@ import re
 from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, cast
 
 from psycopg import sql
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr
 
-from pgsesame.spec import ATTRIBUTES, PRIVILEGES
+from pgsesame.spec import ATTRIBUTES, PRIVILEGES, one_expression
 from pgsesame.state import Identity, parent, split
 
 if TYPE_CHECKING:  # LiteralString is typing's from Python 3.11 on
@@ -446,6 +446,13 @@ class AddMember(Operation):
     role: str
     member_identity: Identity = "pg"
     role_identity: Identity = "pg"
+    # "superuser": the role is, or leads to, a superuser or a platform's admin
+    gated: Gate | None = None
+
+    @property
+    def needs(self) -> Gate | None:
+        """Return the flag apply needs to run this operation, if any."""
+        return self.gated
 
     def statement(self) -> sql.Composed:
         """Return GRANT role TO member, or Redshift's form for the identity."""
@@ -579,10 +586,17 @@ def _roles(roles: tuple[str, ...]) -> sql.Composed:
 
 
 def _expression(text: str) -> sql.SQL:
-    """Return a policy expression from the spec as SQL."""
-    # a policy's USING / WITH CHECK is SQL by design: it comes from the reviewed
-    # spec, and goes into the statement as written
-    return sql.SQL(cast("LiteralString", text))
+    """Return a policy expression from the spec as SQL.
+
+    A policy's USING / WITH CHECK is SQL by design: it comes from the reviewed
+    spec, and goes into the statement as written. Without a semicolon it can't end
+    the statement and start another, which plan's probes would run unreviewed.
+    """
+    return sql.SQL(cast("LiteralString", one_expression(text)))
+
+
+# an expression field of an operation: checked again when a change set is loaded
+Expression = Annotated[str, AfterValidator(one_expression)]
 
 
 _COMMAND = {
@@ -614,8 +628,8 @@ class CreatePolicy(Operation):
     command: str
     permissive: bool
     roles: tuple[str, ...]
-    using: str | None = None
-    with_check: str | None = None
+    using: Expression | None = None
+    with_check: Expression | None = None
 
     def statement(self) -> sql.Composed:
         """Return CREATE POLICY ... ON table AS ... FOR ... TO ... USING/WITH CHECK."""
@@ -640,8 +654,8 @@ class AlterPolicy(Operation):
     table: str
     name: str
     roles: tuple[str, ...]
-    using: str | None = None
-    with_check: str | None = None
+    using: Expression | None = None
+    with_check: Expression | None = None
 
     def statement(self) -> sql.Composed:
         """Return ALTER POLICY ... ON table TO ... USING/WITH CHECK."""
@@ -836,7 +850,7 @@ class CreateMaskingPolicy(_Replaceable):
     op: Literal["create_masking_policy"] = "create_masking_policy"
     name: str
     inputs: tuple[tuple[str, str], ...]
-    using: str
+    using: Expression
 
     def statement(self) -> sql.Composed:
         """Return CREATE MASKING POLICY ... WITH (inputs) USING (expression)."""
@@ -855,7 +869,7 @@ class AlterMaskingPolicy(Operation):
     order: ClassVar[int] = 73
     op: Literal["alter_masking_policy"] = "alter_masking_policy"
     name: str
-    using: str
+    using: Expression
 
     def statement(self) -> sql.Composed:
         """Return ALTER MASKING POLICY ... USING (expression)."""

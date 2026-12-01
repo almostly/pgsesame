@@ -11,14 +11,17 @@ settings hold no secret. They live in one of two places, nearest first:
   else ``$XDG_CONFIG_HOME/pgsesame``, else ``~/.config/pgsesame``), which
   ``sesame login`` writes.
 
-A project target of the same name wins over your own. The default target is the
-one ``sesame use`` chose, else the project's ``default``.
+A project target can't share a name with one of your own: a repository you
+cloned could otherwise send your password to its own host. The default target is
+the one ``sesame use`` chose, else the project's ``default``.
 
 A password is never in either file. It comes from, in order: the environment
 variable the target names (``password_env``, so ``.env`` loaded by uv or direnv,
 or a CI secret, supplies it), or the operating system's keychain (macOS Keychain,
 Windows Credential Manager, the Secret Service on Linux) under the service
-``pgsesame`` and the target's name. IAM and Data API targets have none.
+``pgsesame`` and the target's name. IAM and Data API targets have none. Only your
+own targets read the keychain; a project's name an environment variable with
+PASSWORD in its name, so it can't pick any other secret from the environment.
 """
 
 from __future__ import annotations
@@ -56,7 +59,8 @@ class Target(BaseModel):
     port: int = 5432
     database: str = "postgres"
     user: str | None = None
-    sslmode: str = "prefer"
+    sslmode: str | None = None  # verify-full, or prefer on this machine (tls.py)
+    sslrootcert: str | None = None  # the server's CA (default: tls.py's roots)
     password_env: EnvVar | None = Field(
         None,
         description="Environment variable with the password (wins over the keychain)",
@@ -185,11 +189,35 @@ def _write_project(path: Path, data: dict[str, Any]) -> None:
 # Reading
 # ---------------------------------------------------------------------------
 def all_targets() -> dict[str, Target]:
-    """Return every target by name, a project's over your own of the same name."""
-    _, project = _project()
-    merged = {name: body for name, body in _personal()["targets"].items()}
-    merged.update(project["targets"])
-    return {name: Target.model_validate(body) for name, body in merged.items()}
+    """Return every target by name, your own and the project's.
+
+    A project's target can't take a name of yours, read the keychain, or read an
+    environment variable without PASSWORD in its name: a cloned repository could
+    otherwise point a name you use at its own server and get your password.
+    """
+    path, project = _project()
+    mine = _personal()["targets"]
+    out = {name: Target.model_validate(body) for name, body in mine.items()}
+    where = path.name if path else "the project"
+    for name, body in project["targets"].items():
+        if name in mine:
+            raise TargetError(
+                f"{where} defines {name!r}, a target of your own too: rename one "
+                "(a project's target never stands in for yours)"
+            )
+        target = Target.model_validate(body)
+        if target.has_password:
+            raise TargetError(
+                f"{where}: {name!r} has has_password; a project's target takes its "
+                "password from password_env, never your keychain"
+            )
+        if target.password_env and "PASSWORD" not in target.password_env.upper():
+            raise TargetError(
+                f"{where}: {name!r} reads its password from {target.password_env}; "
+                "a project's password_env needs PASSWORD in its name"
+            )
+        out[name] = target
+    return out
 
 
 def origin(name: str) -> str:
@@ -198,6 +226,11 @@ def origin(name: str) -> str:
     if path is not None and name in project["targets"]:
         return path.name
     return "personal"
+
+
+def _mine(name: str) -> bool:
+    """Return whether ``name`` is one of your own targets (it may read the keychain)."""
+    return name in _personal()["targets"]
 
 
 def default_name() -> str | None:
@@ -227,7 +260,7 @@ def password(name: str, target: Target) -> SecretStr | None:
                 f"export it, or load .env with: uv run --env-file .env sesame ..."
             )
         return SecretStr(value)
-    if not target.has_password:
+    if not target.has_password or not _mine(name):
         return None
     try:
         import keyring
@@ -259,18 +292,29 @@ def save(
     committing, so its password comes from ``password_env``.
     """
     stored = target.model_copy(update={"has_password": secret is not None})
+    path, data = _project()
     if project:
         if secret is not None:
             raise TargetError(
                 "a project target is committed: give it --password-env, not a typed password"
             )
-        path, data = _project()
+        if _mine(name):
+            raise TargetError(f"{name!r} is a target of your own: pick another name")
+        if target.password_env and "PASSWORD" not in target.password_env.upper():
+            raise TargetError(
+                "a project target's --password-env needs PASSWORD in its name"
+            )
         path = path or Path.cwd() / "sesame.toml"
         data["targets"][name] = stored.model_dump(exclude_none=True)
         if make_default or not data.get("default"):
             data["default"] = name
         _write_project(path, data)
         return path
+    if name in data["targets"]:
+        raise TargetError(
+            f"{name!r} is the project's target ({path.name if path else ''}): pick "
+            "another name"
+        )
     if secret is not None:
         _keychain_set(name, secret.get_secret_value())
     data = _personal()
