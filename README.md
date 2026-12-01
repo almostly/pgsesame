@@ -616,6 +616,20 @@ Outside GitHub, run `uvx pgsesame` or the image
 (`docker run --rm -v "$PWD:/work" -e SESAME_DSN ghcr.io/almostly/pgsesame plan
 permissions.yaml`); `plan` exits 2 when it has changes.
 
+## With an agent
+
+An agent can manage permissions with pgsesame the same way a person does: edit
+the spec, plan, and leave apply to a reviewer. `plan` exits 0 when the database
+matches, 2 when there are changes and 1 on errors, and each error names the
+spec entry at fault. A saved change set (`plan -o`) is what a person reviews,
+and `apply --only-change-set` runs exactly that file. Revokes, drops, owner
+changes and superuser access stay skipped unless someone passes their
+`--allow-` flag.
+
+[`skills/pgsesame`](skills/pgsesame/SKILL.md) is a skill that teaches an agent
+this loop. To use it with Claude Code, copy the folder to `~/.claude/skills/`
+or to your project's `.claude/skills/`.
+
 ## Testing locally
 
 The integration tests run against PostgreSQL in Docker and against
