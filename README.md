@@ -226,8 +226,10 @@ use IAM, or set `password: disabled`.
 
 On PostgreSQL a role's attributes are declared too: `createdb`, `createrole`,
 `replication` and `bypassrls`. Once a principal lists them, it has those and no
-others; taking one away needs `--allow-revoke`. A principal that doesn't list
-them keeps whatever it has. An admin that isn't a superuser gives only the
+others; taking one away needs `--allow-revoke`. Giving `replication` or
+`bypassrls` needs `--allow-superuser`: a replication connection streams every
+published row whatever the grants say, and BYPASSRLS ignores row-level security.
+A principal that doesn't list them keeps whatever it has. An admin that isn't a superuser gives only the
 attributes it holds itself (PostgreSQL 16+; before, CREATEDB and CREATEROLE), and
 the plan notes the rest rather than failing:
 

@@ -967,7 +967,10 @@ def test_role_attributes(dsn, tmp_path):
     code, out = _sesame("plan", spec, "--dsn", dsn)
     assert code == 2, out
     assert f'~ ALTER ROLE "{P}migrator" CREATEDB' in out, out
-    assert _sesame("apply", spec, "--dsn", dsn)[0] == 0
+    code, out = _sesame("apply", spec, "--dsn", dsn)
+    assert code == 0 and "skipped: needs --allow-superuser" in out, out
+    assert _sesame("plan", spec, "--dsn", dsn)[0] == 2  # REPLICATION still to give
+    assert _sesame("apply", spec, "--dsn", dsn, "--allow-superuser")[0] == 0
     assert _sesame("plan", spec, "--dsn", dsn)[0] == 0
     with psycopg.connect(dsn, autocommit=True) as conn:
         conn.execute(f"ALTER ROLE {P}migrator BYPASSRLS")  # by hand: drift

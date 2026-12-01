@@ -1709,6 +1709,19 @@ def test_role_attributes_are_what_the_spec_says_once_it_says_them():
         'ALTER ROLE "migrator" CREATEDB',
         'ALTER ROLE "migrator" CREATEROLE',
     ]
+    powerful = planner.make(
+        _spec(
+            etl={"type": "user", "attributes": ["bypassrls", "createdb", "replication"]}
+        ),
+        _state(Role("etl", True)),
+    )
+    # reading past grants and row-level security is a superuser's kind of access
+    assert _statements(powerful) == [
+        'ALTER ROLE "etl" BYPASSRLS',
+        'ALTER ROLE "etl" CREATEDB',
+        'ALTER ROLE "etl" REPLICATION',
+    ]
+    assert [op.needs for op in powerful.operations] == ["superuser", None, "superuser"]
     holder = Role("migrator", True, attributes=frozenset({"createdb", "replication"}))
     changed = planner.make(
         _spec(migrator={"type": "user", "attributes": ["createdb", "createrole"]}),

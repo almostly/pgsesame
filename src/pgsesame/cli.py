@@ -733,7 +733,8 @@ def apply(
         False,
         "--allow-superuser",
         help="Also make roles superusers or ordinary ones, as manage.superusers says, "
-        "and add members to a superuser or a platform's admin role.",
+        "give REPLICATION or BYPASSRLS, and add members to a superuser or a "
+        "platform's admin role.",
     ),
     only_change_set: bool = typer.Option(
         False,

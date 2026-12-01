@@ -11,6 +11,10 @@ versioned entries below.
 
 ## Unreleased
 
+### Security
+
+- **Attributes**: giving a role `REPLICATION` or `BYPASSRLS` ran without any flag. Both read past what the spec grants: a replication connection streams every published row, and BYPASSRLS ignores row-level security. Giving either now needs `--allow-superuser`; without it, apply skips the statement and says so. Taking them away still needs `--allow-revoke`.
+
 ### Changed
 
 - **Apply**: on PostgreSQL (and Supabase), apply plans and runs its statements in one transaction that holds an advisory lock for that database. A second sesame apply on the same database waits for the first to commit, up to 10 minutes, then plans against what it changed, so a change set planned before that is refused instead of run against a database it wasn't planned for. The lock holds off only sesame applies over a direct connection (not the RDS Data API, Redshift or Aurora DSQL), and only those from this version on.
