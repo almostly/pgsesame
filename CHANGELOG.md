@@ -11,6 +11,11 @@ versioned entries below.
 
 ## Unreleased
 
+### Changed
+
+- **Apply**: on PostgreSQL (and Supabase), apply plans and runs its statements in one transaction that holds an advisory lock. A second sesame apply on the same database waits for the first to commit, then plans against what it changed, so a change set planned before that is refused instead of run against a database it wasn't planned for.
+- **Masking**: an `external: true` policy's expression is no longer read from the catalog. The query that reads the policies returns no expression for it, in plan, apply and `sesame import --external-policy`.
+
 ## v0.8.1 (2026-12-01)
 
 ### Changed

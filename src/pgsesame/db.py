@@ -7,6 +7,8 @@ IAM and Data API connections can provide the same one later.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any, Protocol
 
 import psycopg
@@ -136,6 +138,19 @@ class Database:
     def render(self, statement: sql.Composed) -> str:
         """Return a composed statement as the SQL text the server will run."""
         return statement.as_string(self.conn)
+
+    @contextmanager
+    def held(self) -> Iterator[None]:
+        """Hold one transaction from the plan's reads to the last statement.
+
+        Its advisory lock makes another sesame apply on this database wait until
+        this one commits; that one then plans against what this one changed, so
+        its saved change set no longer matches and it refuses. Plan's probes and
+        ``run`` nest in the transaction as savepoints.
+        """
+        with self.conn.transaction(), self.conn.cursor() as cur:
+            cur.execute(b"select pg_advisory_xact_lock(hashtext('pgsesame apply'))")
+            yield
 
     def run(self, statements: list[sql.Composed]) -> None:
         """Run statements in one transaction: all of them, or none."""

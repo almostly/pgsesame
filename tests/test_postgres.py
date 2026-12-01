@@ -8,6 +8,7 @@ to the whole server, so both are dropped before and after each test.
 
 import os
 import textwrap
+import threading
 
 import psycopg
 import pytest
@@ -297,6 +298,25 @@ def test_a_change_set_is_refused_when_the_plan_would_differ(dsn, tmp_path):
         assert conn.execute(
             "SELECT count(*) FROM pg_roles WHERE rolname LIKE %s", (f"{P}%",)
         ).fetchone() == (0,)
+
+
+def test_a_second_apply_waits_then_plans_against_the_first(dsn, tmp_path):
+    spec, saved = _spec(tmp_path), str(tmp_path / "changes.json")
+    assert _sesame("plan", spec, "--dsn", dsn, "-o", saved)[0] == 2
+    result: list[tuple[int, str]] = []
+    with psycopg.connect(dsn) as other:  # another apply, holding the lock
+        other.execute("SELECT pg_advisory_xact_lock(hashtext('pgsesame apply'))")
+        thread = threading.Thread(
+            target=lambda: result.append(_sesame("apply", saved, "--dsn", dsn))
+        )
+        thread.start()
+        thread.join(2)
+        assert thread.is_alive()  # waiting for the lock
+        other.execute("CREATE TABLE analytics.late (x int)")
+    thread.join(30)
+    code, out = result[0]
+    # planned only after the other one committed, so it saw the new table
+    assert code == 1 and "the database changed since" in out, out
 
 
 def test_an_edited_or_misdirected_change_set_is_refused(dsn, tmp_path):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
 import os
@@ -107,6 +108,17 @@ def _load(path: Path) -> spec.Spec:
         for problem in e.problems:
             err.print(f"[error]✗[/error] {escape(problem)}")
         raise typer.Exit(1) from None
+
+
+def _held(db: Connection, loaded: spec.Spec) -> AbstractContextManager[object]:
+    """Return what keeps apply's plan and its statements in one transaction.
+
+    PostgreSQL only: Redshift has no savepoints for plan's probes, and Aurora DSQL
+    and the Data API can't hold a transaction across the reads.
+    """
+    if loaded.engine == "postgres" and type(db) is Database:
+        return db.held()
+    return nullcontext()
 
 
 def _plan(loaded: spec.Spec, db: Connection) -> planner.Plan:
@@ -750,63 +762,74 @@ def apply(
     )
     db = _connect(options)
     header("apply", _where(options, db))
-    result = _plan(loaded, db)
-    _warn_if_partial(result)
-    if saved is not None:
-        if saved.target != db.target:
-            err.print(
-                f"[error]✗[/error] this change set was planned against {saved.target}, "
-                f"not {db.target}"
+    try:
+        with _held(db, loaded):
+            result = _plan(loaded, db)
+            _warn_if_partial(result)
+            if saved is not None:
+                if saved.target != db.target:
+                    err.print(
+                        f"[error]✗[/error] this change set was planned against {saved.target}, "
+                        f"not {db.target}"
+                    )
+                    raise typer.Exit(1)
+                if not same_operations(result.operations, list(saved.operations)):
+                    err.print(
+                        "[error]✗[/error] the database changed since this change set was "
+                        "planned; its plan is now:"
+                    )
+                    _show(result, db)
+                    err.print(
+                        "plan again (sesame plan -o) and review the new change set"
+                    )
+                    raise typer.Exit(1)
+                result = planner.Plan(
+                    saved.with_secrets(), result.notes, warnings=result.warnings
+                )
+            runnable = result.allowed(
+                allow_revoke, allow_drop, allow_owner, allow_superuser
             )
-            raise typer.Exit(1)
-        if not same_operations(result.operations, list(saved.operations)):
-            err.print(
-                "[error]✗[/error] the database changed since this change set was "
-                "planned; its plan is now:"
-            )
-            _show(result, db)
-            err.print("plan again (sesame plan -o) and review the new change set")
-            raise typer.Exit(1)
-        result = planner.Plan(
-            saved.with_secrets(), result.notes, warnings=result.warnings
-        )
-    runnable = result.allowed(allow_revoke, allow_drop, allow_owner, allow_superuser)
-    skipped = [op for op in result.operations if op not in runnable]
-    if not runnable:
-        # the warnings and notes, as plan prints them
-        _show(planner.Plan([], result.notes, warnings=result.warnings), db)
-        console.print("[ok]✓[/ok] nothing to apply")
-    else:
-        allowed = planner.Plan(runnable, result.notes, warnings=result.warnings)
-        _show(allowed, db, gated=False)
-        try:
-            db.run([op.statement() for op in runnable])
-        except PartiallyApplied as e:
-            err.print(
-                f"[error]apply stopped at statement {e.done + 1} of {e.total}:[/error]"
-                f"{_failed(runnable, e, db)}\nAurora DSQL runs each statement in its "
-                f"own transaction, so the {e.done} before it were applied; plan again "
-                "to see what remains"
-            )
-            raise typer.Exit(1) from None
-        except StatementFailed as e:
-            where = (
-                f" at statement {e.index + 1} of {e.total}"
-                if e.index is not None
-                else ""
-            )
-            err.print(
-                f"[error]apply failed{where}, nothing was changed:[/error]"
-                f"{_failed(runnable, e, db)}"
-            )
-            raise typer.Exit(1) from None
-        except (
-            Exception
-        ) as e:  # psycopg's or the Data API's: the transaction rolled back
-            err.print(
-                f"[error]apply failed, nothing was changed:[/error] {escape(str(e))}"
-            )
-            raise typer.Exit(1) from None
+            skipped = [op for op in result.operations if op not in runnable]
+            if not runnable:
+                # the warnings and notes, as plan prints them
+                _show(planner.Plan([], result.notes, warnings=result.warnings), db)
+                console.print("[ok]✓[/ok] nothing to apply")
+            else:
+                allowed = planner.Plan(runnable, result.notes, warnings=result.warnings)
+                _show(allowed, db, gated=False)
+                try:
+                    db.run([op.statement() for op in runnable])
+                except PartiallyApplied as e:
+                    err.print(
+                        f"[error]apply stopped at statement {e.done + 1} of {e.total}:[/error]"
+                        f"{_failed(runnable, e, db)}\nAurora DSQL runs each statement in its "
+                        f"own transaction, so the {e.done} before it were applied; plan again "
+                        "to see what remains"
+                    )
+                    raise typer.Exit(1) from None
+                except StatementFailed as e:
+                    where = (
+                        f" at statement {e.index + 1} of {e.total}"
+                        if e.index is not None
+                        else ""
+                    )
+                    err.print(
+                        f"[error]apply failed{where}, nothing was changed:[/error]"
+                        f"{_failed(runnable, e, db)}"
+                    )
+                    raise typer.Exit(1) from None
+                except (
+                    Exception
+                ) as e:  # psycopg's or the Data API's: the transaction rolled back
+                    err.print(
+                        f"[error]apply failed, nothing was changed:[/error] {escape(str(e))}"
+                    )
+                    raise typer.Exit(1) from None
+    except psycopg.Error as e:
+        # the commit failed, so the transaction rolled back
+        err.print(f"[error]apply failed, nothing was changed:[/error] {escape(str(e))}")
+        raise typer.Exit(1) from None
+    if runnable:
         console.print(f"\n[ok]✓[/ok] applied {len(runnable)} statement(s)")
     if skipped:
         for op in skipped:
@@ -919,7 +942,11 @@ def import_spec(
         )
         raise typer.Exit(1)
     (me,) = db.rows("select current_user")[0]
-    visible = masking.read_policies(db, state) if engine == "redshift" else None
+    visible = (
+        masking.read_policies(db, state, set(external))
+        if engine == "redshift"
+        else None
+    )
     unknown = sorted(set(external) - set(state.mask_policies))
     if unknown:  # a misspelled name would write the real policy's expression
         err.print(

@@ -15,7 +15,12 @@ import psycopg
 import pytest
 from typer.testing import CliRunner
 
+from pydantic import SecretStr
+
+from pgsesame import masking
 from pgsesame.cli import app
+from pgsesame.db import Database
+from pgsesame.state import State
 
 DSN = os.environ.get("PGSESAME_TEST_REDSHIFT_DSN", "")
 
@@ -386,6 +391,10 @@ def test_an_external_policy_is_attached_and_its_secret_never_shown(db, tmp_path)
     assert ("sesame_hashed", "public", "public", 10, '["email"]') in _attached(db)
     code, out = _sesame("plan", spec)
     assert code == 0 and "the-salt" not in out, out  # its expression isn't compared
+    state, conn = State(), Database(SecretStr(DSN))
+    assert masking.read_policies(conn, state, {"sesame_hashed"})
+    conn.close()
+    assert state.mask_policies["sesame_hashed"].expression == ""  # never read
     # a rebuild drops the attachments; the next apply puts them back
     db.execute("DROP TABLE sesame_ddm.customers")
     db.execute("CREATE TABLE sesame_ddm.customers (id int, email varchar(64))")
