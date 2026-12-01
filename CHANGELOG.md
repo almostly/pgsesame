@@ -11,6 +11,8 @@ versioned entries below.
 
 ## Unreleased
 
+## v0.8.2 (2026-12-01)
+
 ### Security
 
 - **Attributes**: giving a role `REPLICATION` or `BYPASSRLS` ran without any flag. Both read past what the spec grants: a replication connection streams every published row, and BYPASSRLS ignores row-level security. Giving either now needs `--allow-superuser`; without it, apply skips the statement and says so. Taking them away still needs `--allow-revoke`.
