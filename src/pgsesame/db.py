@@ -7,6 +7,8 @@ IAM and Data API connections can provide the same one later.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any, Protocol
 
 import psycopg
@@ -34,6 +36,22 @@ class PartiallyApplied(StatementFailed):
         """Keep how far the apply got, and why it stopped."""
         super().__init__(done, total, error)
         self.done = done
+
+
+# one lock per database: applies on other databases of the server don't wait
+TRY_LOCK = (
+    b"select pg_try_advisory_xact_lock("
+    b"hashtext('pgsesame apply'), hashtext(current_database()))"
+)
+LOCK = (
+    b"select pg_advisory_xact_lock("
+    b"hashtext('pgsesame apply'), hashtext(current_database()))"
+)
+LOCK_WAIT = "10min"
+
+
+class LockTimeout(Exception):
+    """Another sesame apply held the database's lock for all of ``LOCK_WAIT``."""
 
 
 class Connection(Protocol):
@@ -136,6 +154,34 @@ class Database:
     def render(self, statement: sql.Composed) -> str:
         """Return a composed statement as the SQL text the server will run."""
         return statement.as_string(self.conn)
+
+    @contextmanager
+    def held(self, waiting: Callable[[], None] = lambda: None) -> Iterator[None]:
+        """Hold one transaction from the plan's reads to the last statement.
+
+        Its advisory lock makes another sesame apply on this database wait until
+        this one commits; that one then plans against what this one changed, so
+        its saved change set no longer matches and it refuses. Plan's probes and
+        ``run`` nest in the transaction as savepoints. Only sesame applies take
+        the lock: a change made another way while apply runs isn't held off.
+        ``waiting`` is called when another apply holds the lock, which is waited
+        for up to ``LOCK_WAIT``.
+        """
+        with self.conn.transaction(), self.conn.cursor() as cur:
+            cur.execute(TRY_LOCK)
+            row = cur.fetchone()
+            if not (row and row[0]):
+                waiting()
+                # set_config(..., true) is SET LOCAL, with the value as a parameter
+                cur.execute(
+                    b"select set_config('lock_timeout', %s, true)", (LOCK_WAIT,)
+                )
+                try:
+                    cur.execute(LOCK)
+                except psycopg.errors.LockNotAvailable:
+                    raise LockTimeout(LOCK_WAIT) from None
+                cur.execute(b"set local lock_timeout to default")
+            yield
 
     def run(self, statements: list[sql.Composed]) -> None:
         """Run statements in one transaction: all of them, or none."""

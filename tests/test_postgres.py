@@ -8,6 +8,8 @@ to the whole server, so both are dropped before and after each test.
 
 import os
 import textwrap
+import threading
+import time
 
 import psycopg
 import pytest
@@ -15,6 +17,7 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from typer.testing import CliRunner
 
+from pgsesame import db
 from pgsesame.cli import app
 
 DSN = os.environ.get("PGSESAME_TEST_DSN", "")
@@ -297,6 +300,48 @@ def test_a_change_set_is_refused_when_the_plan_would_differ(dsn, tmp_path):
         assert conn.execute(
             "SELECT count(*) FROM pg_roles WHERE rolname LIKE %s", (f"{P}%",)
         ).fetchone() == (0,)
+
+
+def test_a_second_apply_waits_then_plans_against_the_first(dsn, tmp_path):
+    spec, saved = _spec(tmp_path), str(tmp_path / "changes.json")
+    assert _sesame("plan", spec, "--dsn", dsn, "-o", saved)[0] == 2
+    result: list[tuple[int, str]] = []
+    with psycopg.connect(dsn) as other:  # another apply, holding the lock
+        other.execute(
+            "SELECT pg_advisory_xact_lock(hashtext('pgsesame apply'), "
+            "hashtext(current_database()))"
+        )
+        thread = threading.Thread(
+            target=lambda: result.append(_sesame("apply", saved, "--dsn", dsn))
+        )
+        thread.start()
+        with psycopg.connect(dsn, autocommit=True) as watch:
+            deadline = time.monotonic() + 30
+            while not watch.execute(
+                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' "
+                "AND NOT granted"
+            ).fetchone() == (1,):
+                assert time.monotonic() < deadline, f"apply never waited: {result}"
+                time.sleep(0.1)
+        other.execute("CREATE TABLE analytics.late (x int)")
+    thread.join(30)
+    code, out = result[0]
+    # planned only after the other one committed, so it saw the new table
+    assert code == 1 and "the database changed since" in out, out
+
+
+def test_apply_gives_up_on_a_lock_held_too_long(dsn, tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "LOCK_WAIT", "1s")
+    spec, saved = _spec(tmp_path), str(tmp_path / "changes.json")
+    assert _sesame("plan", spec, "--dsn", dsn, "-o", saved)[0] == 2
+    with psycopg.connect(dsn) as other:
+        other.execute(
+            "SELECT pg_advisory_xact_lock(hashtext('pgsesame apply'), "
+            "hashtext(current_database()))"
+        )
+        code, out = _sesame("apply", saved, "--dsn", dsn)
+    assert code == 1 and "waiting for another sesame apply" in out, out
+    assert "held this database for 1s; nothing was changed" in out, out
 
 
 def test_an_edited_or_misdirected_change_set_is_refused(dsn, tmp_path):

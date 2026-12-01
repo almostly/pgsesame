@@ -55,9 +55,20 @@ select (select usesuper from pg_user where usename = current_user)
     or exists (select 1 from svv_user_grants
                where user_name = current_user and role_name = 'sys:secadmin')
 """
-POLICIES = (
-    "select policy_name, input_columns, policy_expression from svv_masking_policy"
-)
+POLICIES = "select policy_name, input_columns, {} from svv_masking_policy"
+
+
+def _policies_query(db: Connection, external: set[str]) -> str:
+    """Return the policies query, with no expression for the external policies."""
+    expression = sql.SQL("policy_expression")
+    if external:
+        names = sql.SQL(", ").join(sql.Literal(n) for n in sorted(external))
+        expression = sql.SQL(
+            "case when policy_name in ({}) then null else policy_expression end"
+        ).format(names)
+    return db.render(sql.SQL(POLICIES).format(expression))
+
+
 ATTACHED = """
 select policy_name, schema_name, table_name, grantee, grantee_type, priority,
        input_columns, output_columns
@@ -106,7 +117,12 @@ def read(db: Connection, spec: Spec, state: State) -> None:
     round as the reads: over the Data API they run together).
     """
     assert spec.masking is not None
-    queries = {"can_manage": CAN_MANAGE, "policies": POLICIES, "attached": ATTACHED}
+    external = {n for n, p in spec.masking.policies.items() if p.external}
+    queries = {
+        "can_manage": CAN_MANAGE,
+        "policies": _policies_query(db, external),
+        "attached": ATTACHED,
+    }
     tables = sorted({tuple(split(c)[:-1]) for c in spec.masking.columns})
     if tables:
         where = sql.SQL(" or ").join(
@@ -127,14 +143,21 @@ def read(db: Connection, spec: Spec, state: State) -> None:
         state.column_types[qualify(schema, table, column)] = type_name
 
 
-def read_policies(db: Connection, state: State) -> bool:
+def read_policies(db: Connection, state: State, external: set[str]) -> bool:
     """Add every masking policy and attachment to ``state`` (for sesame import).
+
+    The ``external`` policies' expressions aren't read.
 
     Return whether this user can see them: without superuser or sys:secadmin
     Redshift's views are empty, which must not read as "nothing is masked".
     """
     rows = redshift.fetch(
-        db, {"can_manage": CAN_MANAGE, "policies": POLICIES, "attached": ATTACHED}
+        db,
+        {
+            "can_manage": CAN_MANAGE,
+            "policies": _policies_query(db, external),
+            "attached": ATTACHED,
+        },
     )
     return _store(rows, state)
 

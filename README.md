@@ -436,7 +436,7 @@ masking:
 ```
 
 pgsesame attaches an external policy but never creates, compares or alters it,
-so its expression stays out of the spec, the plan and the logs. A plan fails if
+and its catalog query leaves the expression out, so pgsesame never reads it. A plan fails if
 the cluster doesn't have it. `sesame import --external-policy hashed` writes it
 the same way. Only superusers and `sys:secadmin` can read a policy's
 expression, but the user who created it can see the statement in their own

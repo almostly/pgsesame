@@ -31,7 +31,8 @@ and `sesame apply` runs it. Run it with
 5. **Apply only the reviewed change set,** and only when the user asks. Check
    that its hash still matches, then run
    `sesame apply changes-<short-id>.json --only-change-set`. Apply plans again
-   first and refuses if the plan is no longer the saved one. Afterwards a new
+   first and refuses if the plan is no longer the saved one. On PostgreSQL, a
+   second apply waits for the first to finish before it plans. Afterwards a new
    plan exits 0, or 2 with only the statements apply skipped.
 
 On PostgreSQL, Supabase and Redshift, apply runs in one transaction, so a
@@ -62,7 +63,7 @@ the plan as a comment, and the apply job runs after merge.
   upper-case names, except for an Identity Center user (`awsidc:Name`).
 - A masking policy whose expression must stay secret, such as one with a salt,
   goes in the spec as `external: true`. pgsesame attaches it but never creates
-  it, and the spec and plan never contain its expression. Import it that way
+  it or reads its expression. Import it that way
   with `--external-policy NAME`.
 
 ## Useful commands
