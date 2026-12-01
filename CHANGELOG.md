@@ -11,6 +11,8 @@ versioned entries below.
 
 ## Unreleased
 
+## v0.8.1 (2026-12-01)
+
 ### Changed
 
 - **TLS**: Supabase's CA (Supabase Root 2021 CA) is one of pgsesame's roots, so a Supabase database or pooler is verified with no `--sslrootcert`, and `sesame login --supabase` saves `sslmode = "verify-full"` instead of `require`.
