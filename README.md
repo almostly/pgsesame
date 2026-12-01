@@ -578,9 +578,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {contents: read, pull-requests: write}
     env: {SESAME_DSN: "${{ secrets.SESAME_DSN }}"}
+    outputs: {sha256: "${{ steps.plan.outputs.change-set-sha256 }}"}
     steps:
       - uses: actions/checkout@v4
-      - uses: almostly/pgsesame@v0.7.0
+      - id: plan
+        uses: almostly/pgsesame@v0.7.0
         with: {command: plan, spec: permissions.yaml}
 
   apply:
@@ -591,16 +593,22 @@ jobs:
     env: {SESAME_DSN: "${{ secrets.SESAME_DSN }}"}
     steps:
       - uses: almostly/pgsesame@v0.7.0
-        with: {command: apply}
+        with: {command: apply, change-set-sha256: "${{ needs.plan.outputs.sha256 }}"}
 ```
 
 On a pull request the plan is posted as one comment, updated on each push. On
 merge, `apply` runs exactly the change set the plan job saved, or refuses if the
-database changed since. Revokes need `allow-revoke: true`, owner changes
-`allow-owner: true`. The step's outputs
-(`has-changes`, `to-add`, `to-change`, `to-remove`) can drive other steps. For
-Redshift with IAM, sign in with `aws-actions/configure-aws-credentials` and pass
+database changed since. It applies only the downloaded change set, never a file
+from its workspace or a spec, and with `change-set-sha256` only the one whose
+hash the plan job reported. Revokes need `allow-revoke: true`, owner changes
+`allow-owner: true`. The step's outputs (`has-changes`, `to-add`, `to-change`,
+`to-remove`, `change-set-sha256`) can drive other steps. For Redshift with IAM,
+sign in with `aws-actions/configure-aws-credentials` and pass
 `args: --iam --workgroup analytics`.
+
+A pull request's spec is planned against the database before anyone reviews it.
+Plan creates the spec's policies only as probes it rolls back, and a policy
+expression can't contain `;`, so it can't end that statement and start another.
 
 Outside GitHub, run `uvx pgsesame` or the image
 (`docker run --rm -v "$PWD:/work" -e SESAME_DSN ghcr.io/almostly/pgsesame plan

@@ -340,13 +340,15 @@ def _from_target(
         from pgsesame.aws import iam_database
 
         return iam_database(target.database, target.cluster, target.workgroup)
+    from pgsesame import tls
+
     secret = password or targets.password(name, target)
     dsn = make_conninfo(
         host=target.host,
         port=target.port,
         dbname=target.database,
         user=target.user,
-        sslmode=target.sslmode,
+        **tls.settings(target.host, target.sslmode, target.sslrootcert),
         **({"password": secret.get_secret_value()} if secret else {}),
     )
     return Database(SecretStr(dsn))
@@ -446,7 +448,7 @@ def _where(options: ConnectOptions, db: Connection) -> str:
 def _connect(target: ConnectOptions) -> Connection:
     """Connect, or print why it failed and exit 1."""
     try:
-        return target.connect()
+        db = target.connect()
     except (
         psycopg.OperationalError,
         ValueError,
@@ -458,6 +460,9 @@ def _connect(target: ConnectOptions) -> Connection:
     except Exception as e:  # botocore's errors: no credentials, access denied, ...
         err.print(f"[error]can't connect through AWS:[/error] {escape(str(e))}")
         raise typer.Exit(1) from None
+    if isinstance(db, Database) and (warning := db.tls_warning()):
+        err.print(f"[change]! {escape(warning)}[/change]")
+    return db
 
 
 def _failed(runnable: list, e: StatementFailed, db: Connection) -> str:
@@ -706,7 +711,13 @@ def apply(
     allow_superuser: bool = typer.Option(
         False,
         "--allow-superuser",
-        help="Also make roles superusers or ordinary ones, as manage.superusers says.",
+        help="Also make roles superusers or ordinary ones, as manage.superusers says, "
+        "and add members to a superuser or a platform's admin role.",
+    ),
+    only_change_set: bool = typer.Option(
+        False,
+        "--only-change-set",
+        help="Refuse a spec: apply only a change set saved by sesame plan -o.",
     ),
 ) -> None:
     """Make the database match the spec, in one transaction.
@@ -715,6 +726,12 @@ def apply(
     refuses if the database changed since in a way that changes the plan.
     """
     saved = _load_changeset(path) if is_changeset(path) else None
+    if only_change_set and saved is None:
+        err.print(
+            f"[error]✗[/error] {escape(str(path))} is a spec, not a saved change set "
+            "(sesame plan -o)"
+        )
+        raise typer.Exit(1)
     loaded = saved.parsed_spec() if saved else _load(path)
     options = ConnectOptions(
         dsn,
@@ -949,8 +966,15 @@ def login(
     ),
     database: str | None = typer.Option(None, "--database", help="Database to manage."),
     user: str | None = typer.Option(None, "--user", help="Who pgsesame connects as."),
-    sslmode: str = typer.Option(
-        "prefer", "--sslmode", help="libpq sslmode (require, verify-full ...)."
+    sslmode: str | None = typer.Option(
+        None,
+        "--sslmode",
+        help="libpq sslmode (default: verify-full, or prefer on this machine).",
+    ),
+    sslrootcert: str | None = typer.Option(
+        None,
+        "--sslrootcert",
+        help="The server's CA certificate (default: the public roots and Amazon RDS's).",
     ),
     iam: bool = typer.Option(
         False, "--iam", help="Redshift: temporary IAM credentials, no password."
@@ -1064,7 +1088,8 @@ def login(
             )
             raise typer.Exit(1) from None
         host, port, user = found.host, port or found.port, user or found.user
-        sslmode = "require" if sslmode == "prefer" else sslmode
+        # Supabase signs with its own CA: verify-full needs --sslrootcert with it
+        sslmode = sslmode or ("verify-full" if sslrootcert else "require")
         if not found.pooled:
             console.print(
                 f"[muted]{escape(host)} is IPv6 only; with {supabase.TOKEN} set, "
@@ -1110,6 +1135,7 @@ def login(
         database=database or "postgres",
         user=user,
         sslmode=sslmode,
+        sslrootcert=sslrootcert,
         cluster=cluster,
         workgroup=workgroup,
         secret_arn=secret_arn,

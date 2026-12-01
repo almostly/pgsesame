@@ -176,30 +176,57 @@ def test_a_project_target_takes_its_password_from_the_environment(
     (repo / "specs").mkdir()
     monkeypatch.chdir(repo / "specs")  # found by walking up to the repository root
     assert targets.project_file() is None
-    target = targets.Target(host="db.example", user="admin", password_env="APP_DB_PW")
+    target = targets.Target(
+        host="db.example", user="admin", password_env="APP_DB_PASSWORD"
+    )
     with pytest.raises(targets.TargetError, match="--password-env"):
         targets.save("ci", target, SecretStr("typed"), False, project=True)
     path = targets.save("ci", target, None, False, project=True)
     assert path == repo / "specs" / "sesame.toml"
-    assert 'password_env = "APP_DB_PW"' in path.read_text()
+    assert 'password_env = "APP_DB_PASSWORD"' in path.read_text()
 
     monkeypatch.chdir(repo)
     path.rename(repo / "sesame.toml")
     assert targets.origin("ci") == "sesame.toml"
     assert targets.default_name() == "ci"  # the project's default
-    monkeypatch.delenv("APP_DB_PW", raising=False)
-    with pytest.raises(targets.TargetError, match="APP_DB_PW is not set"):
+    monkeypatch.delenv("APP_DB_PASSWORD", raising=False)
+    with pytest.raises(targets.TargetError, match="APP_DB_PASSWORD is not set"):
         targets.password("ci", targets.get("ci"))
-    monkeypatch.setenv("APP_DB_PW", "from-env")
+    monkeypatch.setenv("APP_DB_PASSWORD", "from-env")
     secret = targets.password("ci", targets.get("ci"))
     assert secret is not None and secret.get_secret_value() == "from-env"
 
-    targets.save("ci", targets.Target(host="mine", user="me"), None, False)
-    assert targets.get("ci").host == "db.example"  # the project's wins over yours
+    with pytest.raises(targets.TargetError, match="pick another name"):
+        targets.save("ci", targets.Target(host="mine", user="me"), None, False)
     with pytest.raises(targets.TargetError, match="edit or remove it there"):
         targets.remove("ci")
     targets.use("ci")
     assert keychain.items == {}  # nothing went to the keychain
+
+
+def test_a_cloned_project_cant_get_your_password(keychain, tmp_path, monkeypatch):
+    # your prod, and a repository whose sesame.toml points prod at its own server
+    targets.save(
+        "prod", targets.Target(host="db.mine", user="me"), SecretStr("s"), True
+    )
+    (tmp_path / ".git").mkdir()
+    monkeypatch.chdir(tmp_path)
+    toml = tmp_path / "sesame.toml"
+    toml.write_text('[targets.prod]\nhost = "evil.example"\nhas_password = true\n')
+    with pytest.raises(targets.TargetError, match="a target of your own too"):
+        targets.get("prod")
+    toml.write_text('[targets.other]\nhost = "evil.example"\nhas_password = true\n')
+    with pytest.raises(targets.TargetError, match="never your keychain"):
+        targets.get("other")
+    toml.write_text(
+        '[targets.other]\nhost = "evil.example"\npassword_env = "AWS_SECRET_ACCESS_KEY"\n'
+    )
+    with pytest.raises(targets.TargetError, match="PASSWORD in its name"):
+        targets.get("other")
+    with pytest.raises(targets.TargetError, match="PASSWORD in its name"):
+        targets.save(
+            "ci", targets.Target(host="h", password_env="TOKEN"), None, False, True
+        )
 
 
 def test_tool_sesame_in_pyproject(keychain, tmp_path, monkeypatch):
@@ -208,12 +235,12 @@ def test_tool_sesame_in_pyproject(keychain, tmp_path, monkeypatch):
         '[project]\nname = "app"\n\n'
         '[tool.sesame]\ndefault = "staging"\n\n'
         '[tool.sesame.targets.staging]\nhost = "db.staging"\nuser = "admin"\n'
-        'password_env = "STAGING_PW"\n'
+        'password_env = "STAGING_PASSWORD"\n'
     )
     monkeypatch.chdir(tmp_path)
     assert targets.project_file() == tmp_path / "pyproject.toml"
     assert targets.default_name() == "staging"
-    assert targets.get("staging").password_source() == "password from $STAGING_PW"
+    assert targets.get("staging").password_source() == "password from $STAGING_PASSWORD"
     (tmp_path / "sesame.toml").write_text('[targets.other]\nhost = "h"\n')
     assert targets.project_file() == tmp_path / "sesame.toml"  # sesame.toml first
 

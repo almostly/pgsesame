@@ -89,7 +89,7 @@ def test_an_aurora_cluster_then_an_instance_then_a_host():
         describe_rds("nope", rds)
 
 
-def test_iam_signs_a_token_for_the_admin_user_and_requires_tls(monkeypatch):
+def test_iam_signs_a_token_for_the_admin_user_and_verifies_tls(monkeypatch):
     opened: list[str] = []
     monkeypatch.setattr(
         aws, "Database", lambda dsn: opened.append(dsn.get_secret_value()) or "db"
@@ -105,7 +105,8 @@ def test_iam_signs_a_token_for_the_admin_user_and_requires_tls(monkeypatch):
         }
     ]
     parts = conninfo_to_dict(opened[0])
-    assert parts["password"] == "signed-token" and parts["sslmode"] == "require"
+    assert parts["password"] == "signed-token" and parts["sslmode"] == "verify-full"
+    assert "BEGIN CERTIFICATE" in open(parts["sslrootcert"]).read()  # RDS's roots too
     assert (parts["user"], parts["dbname"]) == ("postgres", "app")
     rds_iam_database("app", "dev", db_user="deployer", client=rds)
     assert rds.tokens[-1]["DBUsername"] == "deployer"

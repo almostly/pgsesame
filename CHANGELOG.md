@@ -11,6 +11,15 @@ versioned entries below.
 
 ## Unreleased
 
+### Security
+
+- **Plan**: a policy expression (row-level security `using`/`with_check`, masking `using`) could end its statement with `;` and start another. Plan runs these statements as probes it rolls back, so on a pull request a spec could run SQL, even `COMMIT` and then anything else, as the connected user before anyone reviewed it. An expression can't contain `;` any more: the spec, a saved change set, and every statement built from one refuse it.
+- **Targets**: a project's `sesame.toml` could define a target with the name of one of yours and `has_password`, and get your keychain password sent to its own host. A project's target can't take a name of yours or read the keychain, and its `password_env` needs PASSWORD in the variable's name.
+- **Planner**: a membership in a superuser, or in a role that leads to one or to a platform's admin (`rds_superuser`, `cloudsqlsuperuser`, `alloydbsuperuser`, `pg_execute_server_program` ...), now needs `--allow-superuser`, like making a role a superuser.
+- **Action**: apply used whatever file was at the change-set path when the artifact didn't download, a spec included. Plan now always uploads its change set, apply runs only the downloaded one with `--only-change-set`, and with the new `change-set-sha256` input (the plan step's output) only the one the plan job made.
+- **TLS**: a saved target to a remote host defaults to `sslmode=verify-full`, and IAM connections (Redshift, RDS, Aurora, Aurora DSQL) verify the server too, against the public roots (certifi) and Amazon RDS's (shipped with pgsesame). `PGSSLMODE` and `PGSSLROOTCERT`, or `--sslmode` and `--sslrootcert` on `sesame login`, still choose. A connection that doesn't verify a remote server prints a warning. Supabase logins keep `require` unless given Supabase's CA with `--sslrootcert`.
+- **Supply chain**: the workflows' and the Action's third-party actions are pinned by commit, the Docker image's base images by digest, and the image installs `uv.lock`'s dependencies with their hashes. Dependabot keeps the pins current.
+
 ## v0.7.0 (2026-11-30)
 
 ### Added

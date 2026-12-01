@@ -36,6 +36,9 @@ inputs:
   github-token:
     description: "Token for the pull request comment (needs pull-requests: write)"
     default: ${{ github.token }}
+  change-set-sha256:
+    description: "apply: the plan job's change-set-sha256 output; apply refuses any other change set"
+    default: ""
 
 outputs:
   exit-code:
@@ -53,11 +56,14 @@ outputs:
   to-remove:
     description: "plan: statements that remove (revokes need allow-revoke)"
     value: ${{ steps.plan.outputs.to-remove }}
+  change-set-sha256:
+    description: "plan: the change set's SHA-256, for apply's change-set-sha256"
+    value: ${{ steps.plan.outputs.change-set-sha256 }}
 
 runs:
   using: composite
   steps:
-    - uses: astral-sh/setup-uv@v5
+    - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86  # v5
 
     - name: sesame plan
       id: plan
@@ -72,6 +78,7 @@ runs:
       run: |
         out="$RUNNER_TEMP/pgsesame-plan.txt"
         err="$RUNNER_TEMP/pgsesame-plan.err"
+        rm -f "$CHANGES"  # a stale or committed one must never reach apply
         set +e
         # the plan (stdout) goes to the comment; uv's install messages and
         # sesame's errors (stderr) only to the log
@@ -90,6 +97,7 @@ runs:
           echo "to-add=$(count add)"
           echo "to-change=$(count change)"
           echo "to-remove=$(count remove)"
+          echo "change-set-sha256=$({ sha256sum "$CHANGES" 2>/dev/null || shasum -a 256 "$CHANGES"; } | cut -d' ' -f1)"
         } >> "$GITHUB_OUTPUT"
 
     - name: Post the plan on the pull request
@@ -125,19 +133,22 @@ runs:
           gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F "body=@$body" > /dev/null
         fi
 
+    # always, also with nothing to do: apply then has the plan job's own change
+    # set, never a file that happened to be in its workspace
     - name: Keep the change set for the apply job
-      if: inputs.command == 'plan' && inputs.artifact != '' && steps.plan.outputs.has-changes == 'true'
-      uses: actions/upload-artifact@v4
+      if: inputs.command == 'plan' && inputs.artifact != ''
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
       with:
         name: ${{ inputs.artifact }}
         path: ${{ inputs.change-set }}
+        if-no-files-found: error
 
     - name: Fetch the change set from the plan job
       if: inputs.command == 'apply' && inputs.artifact != ''
-      continue-on-error: true  # no change set: the database already matched
-      uses: actions/download-artifact@v4
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
       with:
         name: ${{ inputs.artifact }}
+        path: ${{ runner.temp }}/pgsesame-artifact
 
     - name: sesame apply
       id: apply
@@ -146,17 +157,29 @@ runs:
       env:
         PACKAGE: ${{ inputs.package }}
         CHANGES: ${{ inputs.change-set }}
+        ARTIFACT: ${{ inputs.artifact }}
+        EXPECTED_SHA256: ${{ inputs.change-set-sha256 }}
         ALLOW_REVOKE: ${{ inputs.allow-revoke }}
         ALLOW_OWNER: ${{ inputs.allow-owner }}
         ARGS: ${{ inputs.args }}
       run: |
-        if [ ! -f "$CHANGES" ]; then
-          echo "No change set: nothing to apply."
-          echo "exit-code=0" >> "$GITHUB_OUTPUT"
-          exit 0
+        # the downloaded artifact's file, never one from the workspace
+        if [ -n "$ARTIFACT" ]; then
+          CHANGES="$RUNNER_TEMP/pgsesame-artifact/$(basename "$CHANGES")"
         fi
-        flags=""
-        if [ "$ALLOW_REVOKE" = "true" ]; then flags="--allow-revoke"; fi
+        if [ ! -f "$CHANGES" ]; then
+          echo "::error::no change set at $CHANGES: run sesame plan first" >&2
+          exit 1
+        fi
+        if [ -n "$EXPECTED_SHA256" ]; then
+          got=$({ sha256sum "$CHANGES" 2>/dev/null || shasum -a 256 "$CHANGES"; } | cut -d' ' -f1)
+          if [ "$got" != "$EXPECTED_SHA256" ]; then
+            echo "::error::the change set isn't the one the plan job made (SHA-256 $got)" >&2
+            exit 1
+          fi
+        fi
+        flags="--only-change-set"
+        if [ "$ALLOW_REVOKE" = "true" ]; then flags="$flags --allow-revoke"; fi
         if [ "$ALLOW_OWNER" = "true" ]; then flags="$flags --allow-owner"; fi
         # shellcheck disable=SC2086
         uvx --from "$PACKAGE" sesame apply "$CHANGES" $flags $ARGS

@@ -333,6 +333,7 @@ def make(
         for m in current.memberships
         if m.member in members or (m.member in managed and m.role in own)
     }
+    powerful = _powerful(current, want_members)
     for m in sorted(want_members - have_members):
         plan.operations.append(
             AddMember(
@@ -340,6 +341,7 @@ def make(
                 role=m.role,
                 member_identity=identity(m.member),
                 role_identity=identity(m.role),
+                gated="superuser" if m.role in powerful else None,
             )
         )
     for m in sorted(have_members - want_members):
@@ -1180,6 +1182,40 @@ def _superuser(current: State, name: str) -> bool:
     """Return whether a role is a superuser on the server."""
     role = current.roles.get(name)
     return role is not None and role.superuser
+
+
+# roles that give a member a superuser's power, or a platform admin's: running
+# programs and reading or writing files as the server, or the managed platforms'
+# stand-ins for a superuser
+ADMIN_ROLES = frozenset(
+    {
+        "pg_execute_server_program",
+        "pg_read_server_files",
+        "pg_write_server_files",
+        "rds_superuser",
+        "cloudsqlsuperuser",
+        "alloydbsuperuser",
+        "azure_pg_admin",
+        "supabase_admin",
+        "sys:superuser",
+    }
+)
+
+
+def _powerful(current: State, wanted: set[Membership]) -> set[str]:
+    """Return the roles whose membership makes a superuser or a platform admin.
+
+    A superuser, an admin role, and any role that is (or the plan makes) a member
+    of one of those: membership passes through roles, so joining it is the same.
+    """
+    out = {n for n, r in current.roles.items() if r.superuser} | ADMIN_ROLES
+    edges = current.memberships | wanted
+    grew = True
+    while grew:
+        more = {m.member for m in edges if m.role in out} - out
+        out |= more
+        grew = bool(more)
+    return out
 
 
 def _system_role(name: str) -> bool:

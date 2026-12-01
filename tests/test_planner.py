@@ -5,6 +5,7 @@ import pytest
 from pgsesame import planner, spec
 from pgsesame.masking import unmasked_policy
 from pgsesame.ops import (
+    AddMember,
     AlterMaskingPolicy,
     AttachMaskingPolicy,
     CreateMaskingPolicy,
@@ -2024,3 +2025,35 @@ def test_import_writes_an_external_policy_without_its_expression():
 def test_the_schema_wants_using_unless_a_policy_is_external():
     schema = spec.Spec.model_json_schema()
     assert schema["$defs"]["MaskingPolicy"]["anyOf"][0] == {"required": ["using"]}
+
+
+def test_joining_a_superuser_or_admin_role_needs_allow_superuser():
+    # SET ROLE postgres gives a member everything the superuser has
+    loaded = _spec(
+        postgres={"type": "builtin"},
+        rds_superuser={"type": "builtin"},
+        helper={"type": "role", "member_of": ["postgres"]},
+        a={"type": "user", "member_of": ["postgres"]},
+        b={"type": "user", "member_of": ["rds_superuser"]},
+        c={"type": "user", "member_of": ["helper"]},  # through a role the plan makes
+        d={"type": "user", "member_of": ["plain"]},
+        plain={"type": "role"},
+    )
+    current = _state(
+        Role("postgres", True, superuser=True), Role("rds_superuser", False)
+    )
+    plan = planner.make(loaded, current)
+    gates = {
+        (op.member, op.role): op.needs
+        for op in plan.operations
+        if isinstance(op, AddMember)
+    }
+    assert gates == {
+        ("a", "postgres"): "superuser",
+        ("b", "rds_superuser"): "superuser",
+        ("helper", "postgres"): "superuser",
+        ("c", "helper"): "superuser",
+        ("d", "plain"): None,
+    }
+    runnable = plan.allowed(True, True, True, False)
+    assert not any(isinstance(op, AddMember) and op.role != "plain" for op in runnable)
