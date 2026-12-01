@@ -19,7 +19,13 @@ from typer import rich_utils
 from pgsesame import __version__, masking, planner, postgres, redshift, spec, targets
 from pgsesame.changeset import ChangeSet, ChangeSetError, is_changeset, same_operations
 from pgsesame.console import SYMBOL, console, err, header, operation
-from pgsesame.db import Connection, Database, PartiallyApplied, StatementFailed
+from pgsesame.db import (
+    Connection,
+    Database,
+    LockTimeout,
+    PartiallyApplied,
+    StatementFailed,
+)
 from pgsesame.state import split
 
 # pgcli's green for the help screens, in place of Typer's cyan and yellow
@@ -113,11 +119,14 @@ def _load(path: Path) -> spec.Spec:
 def _held(db: Connection, loaded: spec.Spec) -> AbstractContextManager[object]:
     """Return what keeps apply's plan and its statements in one transaction.
 
-    PostgreSQL only: Redshift has no savepoints for plan's probes, and Aurora DSQL
-    and the Data API can't hold a transaction across the reads.
+    PostgreSQL over a direct connection only: Redshift has no savepoints for
+    plan's probes, Aurora DSQL has no advisory locks, and a Data API connection
+    doesn't keep one transaction across its calls.
     """
     if loaded.engine == "postgres" and type(db) is Database:
-        return db.held()
+        return db.held(
+            lambda: err.print("waiting for another sesame apply on this database")
+        )
     return nullcontext()
 
 
@@ -825,6 +834,12 @@ def apply(
                         f"[error]apply failed, nothing was changed:[/error] {escape(str(e))}"
                     )
                     raise typer.Exit(1) from None
+    except LockTimeout as e:
+        err.print(
+            f"[error]✗[/error] another sesame apply held this database for {e}; "
+            "nothing was changed"
+        )
+        raise typer.Exit(1) from None
     except psycopg.Error as e:
         # the commit failed, so the transaction rolled back
         err.print(f"[error]apply failed, nothing was changed:[/error] {escape(str(e))}")
