@@ -11,6 +11,8 @@ versioned entries below.
 
 ## Unreleased
 
+## v0.8.0 (2026-12-01)
+
 ### Security
 
 - **Plan**: a policy expression (row-level security `using`/`with_check`, masking `using`) could end its statement with `;` and start another. Plan runs these statements as probes it rolls back, so on a pull request a spec could run SQL, even `COMMIT` and then anything else, as the connected user before anyone reviewed it. An expression can't contain `;` any more: the spec, a saved change set, and every statement built from one refuse it.
