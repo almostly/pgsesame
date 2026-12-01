@@ -276,6 +276,10 @@ _ATTRIBUTE = {
 assert set(_ATTRIBUTE) == set(ATTRIBUTES), "every attribute needs its keywords"
 
 
+# a replication connection streams every published row, whatever the grants
+POWERFUL_ATTRIBUTES = frozenset({"replication", "bypassrls"})
+
+
 class SetAttribute(Operation):
     """Give a PostgreSQL role an attribute (CREATEDB ...), or take it away."""
 
@@ -288,8 +292,15 @@ class SetAttribute(Operation):
 
     @property
     def needs(self) -> Gate | None:
-        """Return revoke for taking an attribute away: that's access lost."""
-        return None if self.enabled else "revoke"
+        """Return the flag this change needs, if any.
+
+        Taking an attribute away is access lost (revoke). REPLICATION and
+        BYPASSRLS read past grants and row-level security, so giving either is
+        superuser-like (superuser).
+        """
+        if not self.enabled:
+            return "revoke"
+        return "superuser" if self.attribute in POWERFUL_ATTRIBUTES else None
 
     def statement(self) -> sql.Composed:
         """Return ALTER ROLE ... CREATEDB, NOCREATEDB and so on."""
