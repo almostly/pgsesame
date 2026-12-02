@@ -11,6 +11,8 @@ versioned entries below.
 
 ## Unreleased
 
+## v0.8.3 (2026-12-02)
+
 ### Fixed
 
 - **Identity Center**: on Redshift, apply failed on an Identity Center group's role (`CREATE ROLE "awsidc:..."`), which Redshift creates only outside a transaction. Apply now runs those first, each on its own, then the rest in one transaction. If that transaction fails, the roles stay, and the error says so. Tested on Redshift Serverless with an Identity Center instance: plan, apply, a second plan with nothing to do, and import.
