@@ -2070,3 +2070,101 @@ def test_joining_a_superuser_or_admin_role_needs_allow_superuser():
     }
     runnable = plan.allowed(True, True, True, False)
     assert not any(isinstance(op, AddMember) and op.role != "plain" for op in runnable)
+
+
+JANE = "awsidc:Jane@example.com"
+ANALYSTS = "awsidc:role-data-analyst"
+
+
+def _identity_center_spec(**jane):
+    """Return a Redshift spec with an Identity Center user and group role."""
+    return _spec(
+        "redshift",
+        **{
+            JANE: {
+                "type": "user",
+                "member_of": ["etl_readers"],
+                "privileges": {"schemas": {"usage": ["mart"]}},
+                **jane,
+            },
+            ANALYSTS: {
+                "type": "role",
+                "privileges": {"tables": {"select": ["mart.t"]}},
+            },
+            "etl_readers": {"type": "role"},
+        },
+    )
+
+
+def test_an_identity_center_principal_is_never_created():
+    # Redshift adds it at its first sign-in; until then its grants wait
+    loaded = _identity_center_spec()
+    objects = {"schemas": {"mart"}, "tables": {"mart.t"}}
+    plan = planner.make(loaded, _state(objects=objects))
+    assert [op.statement().as_string(None) for op in plan.operations] == [
+        'CREATE ROLE "etl_readers"'
+    ]
+    assert (
+        f"{JANE}: Redshift adds it at its first sign-in through the identity "
+        "provider; its grants wait until then" in plan.notes
+    )
+    assert any(n.startswith(f"{ANALYSTS}: Redshift adds it") for n in plan.notes)
+
+    # once both have signed in, their grants are planned as anyone's
+    signed_in = _state(
+        Role(JANE, True, identity="user"),
+        Role(ANALYSTS, False, identity="role"),
+        Role("etl_readers", False, identity="role"),
+        objects=objects,
+    )
+    assert [
+        op.statement().as_string(None)
+        for op in planner.make(loaded, signed_in).operations
+    ] == [
+        f'GRANT ROLE "etl_readers" TO "{JANE}"',
+        f'GRANT USAGE ON SCHEMA "mart" TO "{JANE}"',
+        f'GRANT SELECT ON TABLE "mart"."t" TO ROLE "{ANALYSTS}"',
+    ]
+
+
+def test_an_identity_center_users_group_roles_are_the_providers():
+    with pytest.raises(spec.SpecError) as err:
+        _identity_center_spec(member_of=[ANALYSTS], password_env="JANE_PASSWORD")
+    assert sorted(err.value.problems) == [
+        f"principals.{JANE}.member_of: {ANALYSTS}: the identity provider grants "
+        "its group roles at each sign-in, and Redshift keeps no such membership",
+        f"principals.{JANE}: signs in through its identity provider, so it has "
+        "no password",
+    ]
+    # IAM users are created ahead of time, as before
+    plan = planner.make(_spec("redshift", **{"IAM:etl": {"type": "user"}}), _state())
+    assert [type(op).__name__ for op in plan.operations] == ["CreateRole"]
+
+
+def test_an_identity_center_owners_default_privileges():
+    # its group roles are granted at sign-in, so CREATE through them doesn't count
+    owner = "awsidc:Jesse@example.com"
+    loaded = _creator_spec(_creator_rule(owner))
+    (warning,) = planner.make(
+        loaded, _creator_state(Role(owner, True, identity="user"))
+    ).warnings
+    assert "leave out schema: to cover what it creates in every schema" in warning
+
+    # one that hasn't signed in yet: the entry waits
+    plan = planner.make(loaded, _creator_state())
+    assert plan.operations == []
+    assert f"default_privileges[0]: waits until {owner} first signs in" in plan.notes
+
+
+def test_import_leaves_out_an_identity_center_users_group_roles():
+    from pgsesame import importer
+
+    state = _state(
+        Role(JANE, True, identity="user"),
+        Role(ANALYSTS, False, identity="role"),
+        Role("etl_readers", False, identity="role"),
+        memberships={Membership(JANE, ANALYSTS), Membership(JANE, "etl_readers")},
+    )
+    written, _ = importer.build(state, "redshift")
+    assert written["principals"][JANE]["member_of"] == ["etl_readers"]
+    spec.parse(written)

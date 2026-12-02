@@ -456,6 +456,23 @@ def _check(spec: Spec) -> list[str]:
             continue
         if p.type == "group" and not redshift:
             problems.append(f"{where}.type: groups exist on Redshift only")
+        if redshift and provider_managed(name):
+            if p.type == "group":
+                problems.append(
+                    f"{where}.type: an identity provider's groups are roles on "
+                    "Redshift (type: role)"
+                )
+            if p.password or p.password_env:
+                problems.append(
+                    f"{where}: signs in through its identity provider, so it has "
+                    "no password"
+                )
+            problems += [
+                f"{where}.member_of: {parent}: the identity provider grants its "
+                "group roles at each sign-in, and Redshift keeps no such membership"
+                for parent in p.member_of
+                if provider_managed(parent)
+            ]
         if p.attributes is not None and spec.engine != "postgres":
             problems.append(
                 f"{where}.attributes: role attributes are planned on PostgreSQL only"
@@ -651,6 +668,17 @@ def _federated(name: str) -> bool:
     users and groups (awsidc:..., or whatever namespace the application was given).
     """
     return bool(_FEDERATED.match(name))
+
+
+def provider_managed(name: str) -> bool:
+    """Return whether an identity provider, not Redshift, keeps ``name``.
+
+    Identity Center (awsidc:...) and other identity providers' users and groups:
+    Redshift adds one at its first sign-in, and grants a user its group roles for
+    each session only. IAM users and roles (IAM:..., IAMR:...) are created ahead of
+    time, and sys: roles are Redshift's own.
+    """
+    return _federated(name) and name.split(":", 1)[0] not in ("IAM", "IAMR", "sys")
 
 
 def _check_case(spec: Spec) -> list[str]:

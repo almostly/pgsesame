@@ -36,6 +36,7 @@ from pgsesame.spec import (
     OWNABLE,
     PRIVILEGES,
     UNMASKED_PREFIX,
+    provider_managed,
 )
 from pgsesame.state import Privilege, State, qualify, schema_of, split
 
@@ -157,6 +158,8 @@ def build(
             m.role
             for m in state.memberships
             if m.member == name
+            # the identity provider grants its group roles at sign-in
+            and not (redshift and provider_managed(name) and provider_managed(m.role))
             and not (
                 redshift
                 and state.roles.get(m.role)

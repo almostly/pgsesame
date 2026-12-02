@@ -11,6 +11,12 @@ versioned entries below.
 
 ## Unreleased
 
+### Added
+
+- **Identity Center**: on Redshift, a user or group role of an identity provider's namespace (`awsidc:`, or another provider's) is never created. Redshift adds it at its first sign-in; until then the plan notes it, and its grants, default privileges and masking attachments wait. Before, apply ran `CREATE USER "awsidc:..."`, which makes a local user rather than the Identity Center one. `IAM:` and `IAMR:` users are still created ahead of time.
+- **Spec**: `member_of` from one identity provider principal to another is refused. Identity Center grants a user its group roles for each session only, so pgsesame planned the membership again on every run and made it permanent. `sesame import` leaves such memberships out. An identity provider principal can't have a password or be a `group`.
+- **Default privileges**: the warning for an Identity Center owner that can't create in a schema now says its group roles don't count there, and that leaving out `schema:` covers every schema.
+
 ## v0.8.2 (2026-12-01)
 
 ### Security
