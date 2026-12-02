@@ -2096,35 +2096,24 @@ def _identity_center_spec(**jane):
     )
 
 
-def test_an_identity_center_principal_is_never_created():
-    # Redshift adds it at its first sign-in; until then its grants wait
+def test_an_identity_center_principal_is_created_ahead_of_sign_in():
+    # as AWS documents: create the group's role (and the user) before anyone signs
+    # in, and grant to them; Redshift matches them to Identity Center at sign-in
     loaded = _identity_center_spec()
     objects = {"schemas": {"mart"}, "tables": {"mart.t"}}
     plan = planner.make(loaded, _state(objects=objects))
     assert [op.statement().as_string(None) for op in plan.operations] == [
-        'CREATE ROLE "etl_readers"'
-    ]
-    assert (
-        f"{JANE}: Redshift adds it at its first sign-in through the identity "
-        "provider; its grants wait until then" in plan.notes
-    )
-    assert any(n.startswith(f"{ANALYSTS}: Redshift adds it") for n in plan.notes)
-
-    # once both have signed in, their grants are planned as anyone's
-    signed_in = _state(
-        Role(JANE, True, identity="user"),
-        Role(ANALYSTS, False, identity="role"),
-        Role("etl_readers", False, identity="role"),
-        objects=objects,
-    )
-    assert [
-        op.statement().as_string(None)
-        for op in planner.make(loaded, signed_in).operations
-    ] == [
+        f'CREATE USER "{JANE}" PASSWORD DISABLE',
+        f'CREATE ROLE "{ANALYSTS}"',
+        'CREATE ROLE "etl_readers"',
         f'GRANT ROLE "etl_readers" TO "{JANE}"',
         f'GRANT USAGE ON SCHEMA "mart" TO "{JANE}"',
         f'GRANT SELECT ON TABLE "mart"."t" TO ROLE "{ANALYSTS}"',
     ]
+    assert (
+        f"{JANE}: created with PASSWORD DISABLE (signs in through its identity "
+        "provider)" in plan.notes
+    )
 
 
 def test_an_identity_center_users_group_roles_are_the_providers():
@@ -2149,11 +2138,6 @@ def test_an_identity_center_owners_default_privileges():
         loaded, _creator_state(Role(owner, True, identity="user"))
     ).warnings
     assert "leave out schema: to cover what it creates in every schema" in warning
-
-    # one that hasn't signed in yet: the entry waits
-    plan = planner.make(loaded, _creator_state())
-    assert plan.operations == []
-    assert f"default_privileges[0]: waits until {owner} first signs in" in plan.notes
 
 
 def test_import_leaves_out_an_identity_center_users_group_roles():

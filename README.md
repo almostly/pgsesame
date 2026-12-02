@@ -255,14 +255,15 @@ principals:
     member_of: ["sys:monitor"]
 ```
 
-Identity Center users and groups (`awsidc:Jane@example.com`, and groups as
-`awsidc:` roles) belong to the identity provider, as do those of another
-provider's namespace. Redshift adds one at its first sign-in, so pgsesame never
-creates one: until it exists, the plan notes it and its grants wait. Identity
-Center grants a user its group roles for each session only, so the spec refuses
-`member_of` from one such principal to another. Grant privileges to the group
-role, and join a user to the spec's own roles as usual. IAM users and roles
-(`IAM:`, `IAMR:`) are still created ahead of time.
+Identity Center users and groups keep their namespace: `awsidc:Jane@example.com`
+for a user, and a role such as `awsidc:role-data-analyst` for a group (another
+identity provider's namespace works the same way). pgsesame creates them ahead of
+sign-in, as AWS documents: Identity Center doesn't create group roles unless
+`AUTO_CREATE_ROLES` is on, and Redshift matches the role to the group when someone
+signs in. A user is created with PASSWORD DISABLE. Identity Center grants a user
+its group roles for each session only, so the spec refuses `member_of` from one
+such principal to another. Grant privileges to the group role, and join a user
+to the spec's own roles as usual.
 
 ```yaml
 principals:

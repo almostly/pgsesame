@@ -671,12 +671,12 @@ def _federated(name: str) -> bool:
 
 
 def provider_managed(name: str) -> bool:
-    """Return whether an identity provider, not Redshift, keeps ``name``.
+    """Return whether ``name`` is an identity provider's user or group role.
 
-    Identity Center (awsidc:...) and other identity providers' users and groups:
-    Redshift adds one at its first sign-in, and grants a user its group roles for
-    each session only. IAM users and roles (IAM:..., IAMR:...) are created ahead of
-    time, and sys: roles are Redshift's own.
+    Identity Center (awsidc:...) and other identity providers' namespaces: Redshift
+    matches the user or role to the provider's at sign-in, and grants a user its
+    group roles for each session only. IAM users and roles (IAM:..., IAMR:...) and
+    Redshift's own sys: roles aren't.
     """
     return _federated(name) and name.split(":", 1)[0] not in ("IAM", "IAMR", "sys")
 

@@ -16,7 +16,6 @@ from pgsesame.ops import (
     ActAs,
     AddMember,
     AddToPublication,
-    AttachMaskingPolicy,
     RemoveFromPublication,
     AlterOwner,
     AlterPolicy,
@@ -204,16 +203,6 @@ def make(
         if note.split(":", 1)[0].removeprefix("schema ") not in managed_public
     ]
     builtins = {name for name, p in spec.principals.items() if p.type == "builtin"}
-    # an identity provider's user or group role that hasn't signed in yet: Redshift
-    # adds it then, and its grants wait until it exists
-    pending = {
-        name
-        for name, p in spec.principals.items()
-        if redshift
-        and p.type != "builtin"
-        and provider_managed(name)
-        and name not in current.roles
-    }
     for name, p in sorted(spec.principals.items()):
         role = current.roles.get(name)
         if p.type == "builtin":
@@ -227,17 +216,16 @@ def make(
                 plan.notes.append(f"{name} is a superuser; pgsesame leaves it alone")
                 managed.discard(name)
             continue
-        if name in pending:
-            plan.notes.append(
-                f"{name}: Redshift adds it at its first sign-in through the identity "
-                "provider; its grants wait until then"
-            )
-            continue
         if role is None:
             password = os.environ.get(p.password_env) if p.password_env else None
             if p.password_env and password is None:
                 plan.notes.append(
                     f"{name}: {p.password_env} is not set; it is created without a password"
+                )
+            elif redshift and p.type == "user" and provider_managed(name):
+                plan.notes.append(
+                    f"{name}: created with PASSWORD DISABLE (signs in through its "
+                    "identity provider)"
                 )
             elif redshift and p.type == "user" and not p.password_env:
                 plan.notes.append(
@@ -323,7 +311,6 @@ def make(
         )
     if problems:
         raise PlanError(problems)
-    managed -= pending
 
     # manage.prefixes: undeclared roles named so are managed as if declared with
     # nothing, so what they hold is drift (revoked only with --allow-revoke);
@@ -345,9 +332,7 @@ def make(
     # spec's own roles (Supabase's authenticator joins the roles JWTs name)
     members = managed - builtins
     own = set(spec.principals) - builtins
-    want_members = {
-        m for m in want_members if m.member in managed and m.role not in pending
-    }
+    want_members = {m for m in want_members if m.member in managed}
     have_members = {
         m
         for m in current.memberships
@@ -509,7 +494,7 @@ def make(
     if spec.engine == "dsql":
         plan.operations += _plan_iam(spec, current, managed - builtins)
     defaults = _plan_defaults(
-        spec, current, identity, problems, managed, scope, plan.notes, pending
+        spec, current, identity, problems, managed, scope, plan.notes
     )
     if redshift:
         defaults = _owners_can_create(
@@ -526,18 +511,14 @@ def make(
     )
     plan.operations += _plan_publications(spec, current, problems, plan.warnings)
     if spec.masking is not None:
-        plan.operations += [
-            op
-            for op in masking.plan(
-                spec,
-                current,
-                masks,
-                lambda name: "user" if identity(name) == "user" else "role",
-                problems,
-                plan.notes,
-            )
-            if not (isinstance(op, AttachMaskingPolicy) and op.grantee in pending)
-        ]
+        plan.operations += masking.plan(
+            spec,
+            current,
+            masks,
+            lambda name: "user" if identity(name) == "user" else "role",
+            problems,
+            plan.notes,
+        )
     if problems:
         raise PlanError(problems)
 
@@ -957,7 +938,6 @@ def _plan_defaults(
     managed: set[str],
     scope: dict[str, tuple[set[str], set[str]]],
     notes: list[str],
-    pending: set[str],
 ) -> list[Operation]:
     """Plan default privileges: what the spec's principals get on future objects.
 
@@ -968,21 +948,6 @@ def _plan_defaults(
     """
     want: set[DefaultGrant] = set()
     for i, rule in enumerate(spec.default_privileges):
-        if (
-            rule.owner in pending
-            or rule.grantee in pending
-            or (
-                spec.engine == "redshift"
-                and provider_managed(rule.owner)
-                and rule.owner not in current.roles
-            )
-        ):
-            notes.append(
-                f"default_privileges[{i}]: waits until "
-                f"{rule.grantee if rule.grantee in pending else rule.owner} "
-                "first signs in"
-            )
-            continue
         if rule.owner not in current.roles and rule.owner not in spec.principals:
             problems.append(
                 f"default_privileges[{i}].owner: {rule.owner} does not exist"
