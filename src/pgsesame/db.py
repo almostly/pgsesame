@@ -79,6 +79,10 @@ class Connection(Protocol):
         """Run statements in one transaction."""
         ...
 
+    def run_alone(self, statement: sql.Composed) -> None:
+        """Run one statement outside any transaction."""
+        ...
+
     def close(self) -> None:
         """Release the connection."""
         ...
@@ -182,6 +186,10 @@ class Database:
                     raise LockTimeout(LOCK_WAIT) from None
                 cur.execute(b"set local lock_timeout to default")
             yield
+
+    def run_alone(self, statement: sql.Composed) -> None:
+        """Run one statement outside any transaction (the connection autocommits)."""
+        self.conn.execute(statement)
 
     def run(self, statements: list[sql.Composed]) -> None:
         """Run statements in one transaction: all of them, or none."""

@@ -255,26 +255,26 @@ principals:
     member_of: ["sys:monitor"]
 ```
 
-Identity Center users and groups keep their namespace: `awsidc:Jane@example.com`
-for a user, and a role such as `awsidc:role-data-analyst` for a group (another
-identity provider's namespace works the same way). pgsesame creates them ahead of
-sign-in, as AWS documents: Identity Center doesn't create group roles unless
-`AUTO_CREATE_ROLES` is on, and Redshift matches the role to the group when someone
-signs in. A user is created with PASSWORD DISABLE. Identity Center grants a user
-its group roles for each session only, so the spec refuses `member_of` from one
-such principal to another. Grant privileges to the group role, and join a user
-to the spec's own roles as usual.
+Identity Center users and groups keep their namespace: a user is named by its
+email, as in `awsidc:jane@example.com`, and a group is a role named after it, as in
+`awsidc:data-analysts` (another identity provider's namespace works the same
+way). pgsesame creates them ahead of sign-in, as AWS documents. Redshift links each
+to the Identity Center user or group, refuses one that Identity Center doesn't
+have, and creates a group's role only outside a transaction, so apply runs those
+first, each on its own. If the apply then fails, those roles stay; plan again to
+see the rest. A user is created with PASSWORD DISABLE. Grant privileges to the
+group role: Identity Center gives a user its group roles when it signs in.
 
 ```yaml
 principals:
-  "awsidc:role-data-analyst":
+  "awsidc:data-analysts":
     type: role
     privileges:
       tables:
         select: [mart.*]
-  "awsidc:Jane@example.com":
+  "awsidc:jane@example.com":
     type: user
-    member_of: [etl]           # a role of the spec's own
+    member_of: [etl]
 ```
 
 A platform's own roles (Supabase's `authenticated`, RDS's `rds_iam`) are `type:

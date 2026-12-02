@@ -486,6 +486,25 @@ def _connect(target: ConnectOptions) -> Connection:
     return db
 
 
+def _run(db: Connection, runnable: list, alone: int) -> None:
+    """Run the first ``alone`` operations each on its own, then the rest in one transaction.
+
+    A failure names its statement's place in ``runnable``.
+    """
+    for index, op in enumerate(runnable[:alone]):
+        try:
+            db.run_alone(op.statement())
+        except Exception as e:
+            raise StatementFailed(index, len(runnable), e) from e
+    try:
+        db.run([op.statement() for op in runnable[alone:]])
+    except PartiallyApplied:
+        raise
+    except StatementFailed as e:
+        index = None if e.index is None else alone + e.index
+        raise StatementFailed(index, len(runnable), e.error) from e
+
+
 def _failed(runnable: list, e: StatementFailed, db: Connection) -> str:
     """Return the statement that failed, as the plan shows it, and the error."""
     shown = ""
@@ -800,6 +819,10 @@ def apply(
                 allow_revoke, allow_drop, allow_owner, allow_superuser
             )
             skipped = [op for op in result.operations if op not in runnable]
+            # Redshift creates an identity provider's group role only outside a
+            # transaction: those run first, each on its own
+            alone = [op for op in runnable if op.alone]
+            runnable = alone + [op for op in runnable if not op.alone]
             if not runnable:
                 # the warnings and notes, as plan prints them
                 _show(planner.Plan([], result.notes, warnings=result.warnings), db)
@@ -808,7 +831,7 @@ def apply(
                 allowed = planner.Plan(runnable, result.notes, warnings=result.warnings)
                 _show(allowed, db, gated=False)
                 try:
-                    db.run([op.statement() for op in runnable])
+                    _run(db, runnable, len(alone))
                 except PartiallyApplied as e:
                     err.print(
                         f"[error]apply stopped at statement {e.done + 1} of {e.total}:[/error]"
@@ -823,8 +846,15 @@ def apply(
                         if e.index is not None
                         else ""
                     )
+                    # the identity provider roles before the transaction stay
+                    created = alone and (e.index is None or e.index >= len(alone))
+                    changed = (
+                        "only the identity provider roles before it were created"
+                        if created
+                        else "nothing was changed"
+                    )
                     err.print(
-                        f"[error]apply failed{where}, nothing was changed:[/error]"
+                        f"[error]apply failed{where}, {changed}:[/error]"
                         f"{_failed(runnable, e, db)}"
                     )
                     raise typer.Exit(1) from None

@@ -11,9 +11,13 @@ versioned entries below.
 
 ## Unreleased
 
-### Added
+### Fixed
 
-- **Spec**: on Redshift, `member_of` from one identity provider principal (`awsidc:`, or another provider's namespace) to another is refused. Identity Center grants a user its group roles for each session only, so pgsesame planned the membership again on every run and made it permanent. `sesame import` leaves such memberships out. An identity provider principal can't have a password or be a `group`.
+- **Identity Center**: on Redshift, apply failed on an Identity Center group's role (`CREATE ROLE "awsidc:..."`), which Redshift creates only outside a transaction. Apply now runs those first, each on its own, then the rest in one transaction. If that transaction fails, the roles stay, and the error says so. Tested on Redshift Serverless with an Identity Center instance: plan, apply, a second plan with nothing to do, and import.
+
+### Changed
+
+- **Spec**: on Redshift, an identity provider principal (`awsidc:`, or another provider's namespace) can't have a password or be a `group`.
 - **Default privileges**: the warning for an Identity Center owner that can't create in a schema now says its group roles don't count there, and that leaving out `schema:` covers every schema.
 
 ## v0.8.2 (2026-12-01)
