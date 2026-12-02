@@ -268,6 +268,11 @@ class DataApiDatabase:
         """Return a composed statement as SQL text (quoting needs no connection)."""
         return statement.as_string()
 
+    def run_alone(self, statement: sql.Composed) -> None:
+        """Run one statement outside any transaction: a call of its own."""
+        sql_ = self.render(statement)
+        self._wait(self.client.execute_statement(Sql=sql_, **self._where)["Id"])
+
     def run(self, statements: list[sql.Composed]) -> None:
         """Run the statements as one transaction.
 
@@ -496,6 +501,10 @@ class RdsDataApiDatabase:
     def render(self, statement: sql.Composed) -> str:
         """Return a composed statement as SQL text (quoting needs no connection)."""
         return statement.as_string()
+
+    def run_alone(self, statement: sql.Composed) -> None:
+        """Run one statement; no statement on RDS needs to run alone."""
+        self.run([statement])
 
     def run(self, statements: list[sql.Composed]) -> None:
         """Run statements in one transaction: all of them, or none."""

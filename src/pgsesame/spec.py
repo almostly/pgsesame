@@ -467,12 +467,6 @@ def _check(spec: Spec) -> list[str]:
                     f"{where}: signs in through its identity provider, so it has "
                     "no password"
                 )
-            problems += [
-                f"{where}.member_of: {parent}: the identity provider grants its "
-                "group roles at each sign-in, and Redshift keeps no such membership"
-                for parent in p.member_of
-                if provider_managed(parent)
-            ]
         if p.attributes is not None and spec.engine != "postgres":
             problems.append(
                 f"{where}.attributes: role attributes are planned on PostgreSQL only"
@@ -674,9 +668,9 @@ def provider_managed(name: str) -> bool:
     """Return whether ``name`` is an identity provider's user or group role.
 
     Identity Center (awsidc:...) and other identity providers' namespaces: Redshift
-    matches the user or role to the provider's at sign-in, and grants a user its
-    group roles for each session only. IAM users and roles (IAM:..., IAMR:...) and
-    Redshift's own sys: roles aren't.
+    links the user (named by email) or the group's role to the provider's when it
+    is created, and grants a user its group roles at sign-in. IAM users and roles
+    (IAM:..., IAMR:...) and Redshift's own sys: roles aren't.
     """
     return _federated(name) and name.split(":", 1)[0] not in ("IAM", "IAMR", "sys")
 

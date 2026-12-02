@@ -342,3 +342,54 @@ def test_a_failed_apply_names_the_statement(index, tmp_path, monkeypatch):
             '+ ALTER DEFAULT PRIVILEGES FOR ROLE "iiashchuk" IN SCHEMA "ds_reporting"'
             in result.output
         )
+
+
+def test_an_identity_center_role_is_created_before_the_transaction(
+    tmp_path, monkeypatch
+):
+    from psycopg import sql
+
+    from pgsesame import cli, planner
+    from pgsesame.db import StatementFailed
+    from pgsesame.ops import CreateRole, Grant
+
+    ops = [
+        CreateRole(name="awsidc:analysts", identity="role"),
+        Grant(
+            grantee="awsidc:analysts",
+            object_type="schemas",
+            object_name="s",
+            privilege="usage",
+            grantee_identity="role",
+        ),
+    ]
+    ran: list[tuple[str, str]] = []
+
+    class Recording(_NoDatabase):
+        """A connection that records how each statement ran, then fails the grant."""
+
+        def run_alone(self, statement: sql.Composed) -> None:
+            """Record a statement run outside a transaction."""
+            ran.append(("alone", statement.as_string(None)))
+
+        def run(self, statements: list[sql.Composed]) -> None:
+            """Record the transaction, then fail its first statement."""
+            ran.extend(("transaction", s.as_string(None)) for s in statements)
+            raise StatementFailed(0, len(statements), Exception("permission denied"))
+
+    monkeypatch.setattr(cli, "_connect", lambda options: Recording())
+    monkeypatch.setattr(cli, "_plan", lambda loaded, db: planner.Plan(list(ops), []))
+    spec = tmp_path / "spec.yaml"
+    spec.write_text("version: 1\nengine: redshift\nprincipals: {}\n")
+    result = CliRunner().invoke(
+        app, ["apply", str(spec), "--dsn", "host=x"], env={"NO_COLOR": "1"}
+    )
+    assert ran == [
+        ("alone", 'CREATE ROLE "awsidc:analysts"'),
+        ("transaction", 'GRANT USAGE ON SCHEMA "s" TO ROLE "awsidc:analysts"'),
+    ]
+    assert result.exit_code == 1, result.output
+    assert (
+        "apply failed at statement 2 of 2, only the identity provider roles before "
+        "it were created" in result.output
+    )

@@ -2116,15 +2116,21 @@ def test_an_identity_center_principal_is_created_ahead_of_sign_in():
     )
 
 
-def test_an_identity_center_users_group_roles_are_the_providers():
+def test_an_identity_center_principal_has_no_password():
     with pytest.raises(spec.SpecError) as err:
-        _identity_center_spec(member_of=[ANALYSTS], password_env="JANE_PASSWORD")
-    assert sorted(err.value.problems) == [
-        f"principals.{JANE}.member_of: {ANALYSTS}: the identity provider grants "
-        "its group roles at each sign-in, and Redshift keeps no such membership",
+        _identity_center_spec(password_env="JANE_PASSWORD")
+    assert err.value.problems == [
         f"principals.{JANE}: signs in through its identity provider, so it has "
-        "no password",
+        "no password"
     ]
+
+
+def test_only_an_identity_center_groups_role_is_created_outside_the_transaction():
+    # Redshift refuses CREATE ROLE "awsidc:..." (CREATE EXTERNAL ROLE) inside a
+    # transaction block; CREATE USER "awsidc:..." runs inside one
+    plan = planner.make(_identity_center_spec(), _state())
+    alone = [op.statement().as_string(None) for op in plan.operations if op.alone]
+    assert alone == [f'CREATE ROLE "{ANALYSTS}"']
     # IAM users are created ahead of time, as before
     plan = planner.make(_spec("redshift", **{"IAM:etl": {"type": "user"}}), _state())
     assert [type(op).__name__ for op in plan.operations] == ["CreateRole"]
@@ -2138,17 +2144,3 @@ def test_an_identity_center_owners_default_privileges():
         loaded, _creator_state(Role(owner, True, identity="user"))
     ).warnings
     assert "leave out schema: to cover what it creates in every schema" in warning
-
-
-def test_import_leaves_out_an_identity_center_users_group_roles():
-    from pgsesame import importer
-
-    state = _state(
-        Role(JANE, True, identity="user"),
-        Role(ANALYSTS, False, identity="role"),
-        Role("etl_readers", False, identity="role"),
-        memberships={Membership(JANE, ANALYSTS), Membership(JANE, "etl_readers")},
-    )
-    written, _ = importer.build(state, "redshift")
-    assert written["principals"][JANE]["member_of"] == ["etl_readers"]
-    spec.parse(written)

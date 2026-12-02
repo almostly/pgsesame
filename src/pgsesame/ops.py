@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, cast
 from psycopg import sql
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr
 
-from pgsesame.spec import ATTRIBUTES, PRIVILEGES, one_expression
+from pgsesame.spec import ATTRIBUTES, PRIVILEGES, one_expression, provider_managed
 from pgsesame.state import Identity, parent, split
 
 if TYPE_CHECKING:  # LiteralString is typing's from Python 3.11 on
@@ -126,6 +126,11 @@ class Operation(BaseModel):
         """Return the flag apply needs to run this operation, if any."""
         return self.gate
 
+    @property
+    def alone(self) -> bool:
+        """Return whether this runs outside the apply's transaction, before it."""
+        return False
+
     def statement(self) -> sql.Composed:
         """Return the SQL to run."""
         raise NotImplementedError
@@ -160,6 +165,15 @@ class CreateRole(Operation):
     # where apply finds the password again when it runs a saved change set
     password_env: str | None = None
     password_disabled: bool = False
+
+    @property
+    def alone(self) -> bool:
+        """Return whether this is an identity provider's group role on Redshift.
+
+        Redshift links one to the provider's group, and refuses to inside a
+        transaction block.
+        """
+        return self.identity == "role" and provider_managed(self.name)
 
     def _sql(self, password: sql.Composable | None) -> sql.Composed:
         """Return the CREATE statement for this principal, with ``password``."""
