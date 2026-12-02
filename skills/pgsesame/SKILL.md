@@ -61,6 +61,10 @@ the plan as a comment, and the apply job runs after merge.
   `--dsql` alone for Aurora DSQL.
 - Keep each name's case as the database has it. On Redshift, the spec refuses
   upper-case names, except for an Identity Center user (`awsidc:Name`).
+- On Redshift, an Identity Center user or group role (`awsidc:...`) is never
+  created: Redshift adds it at first sign-in, and its grants wait until then.
+  Don't put one such principal in another's `member_of`; Identity Center grants
+  those at each sign-in.
 - A masking policy whose expression must stay secret, such as one with a salt,
   goes in the spec as `external: true`. pgsesame attaches it but never creates
   it or reads its expression. Import it that way

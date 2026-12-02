@@ -255,6 +255,27 @@ principals:
     member_of: ["sys:monitor"]
 ```
 
+Identity Center users and groups (`awsidc:Jane@example.com`, and groups as
+`awsidc:` roles) belong to the identity provider, as do those of another
+provider's namespace. Redshift adds one at its first sign-in, so pgsesame never
+creates one: until it exists, the plan notes it and its grants wait. Identity
+Center grants a user its group roles for each session only, so the spec refuses
+`member_of` from one such principal to another. Grant privileges to the group
+role, and join a user to the spec's own roles as usual. IAM users and roles
+(`IAM:`, `IAMR:`) are still created ahead of time.
+
+```yaml
+principals:
+  "awsidc:role-data-analyst":
+    type: role
+    privileges:
+      tables:
+        select: [mart.*]
+  "awsidc:Jane@example.com":
+    type: user
+    member_of: [etl]           # a role of the spec's own
+```
+
 A platform's own roles (Supabase's `authenticated`, RDS's `rds_iam`) are `type:
 builtin`: granted to and joined, never created or altered, and their privileges are
 managed only in the schemas the spec names for them. PUBLIC, every user, is one too,
@@ -478,7 +499,9 @@ default_privileges:
 On Redshift an entry for one schema takes only if its owner may create there
 (directly, through a group or role, or as the schema's owner): Redshift refuses
 it otherwise, even to a superuser. The plan warns about such an entry and skips
-it, so the rest still applies.
+it, so the rest still applies. An Identity Center user's group roles don't count
+here, as Redshift grants them at sign-in: grant it CREATE itself, or leave out
+`schema:` to cover what it creates in every schema.
 
 ### Tables that are rebuilt
 
