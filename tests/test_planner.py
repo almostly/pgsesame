@@ -2144,3 +2144,30 @@ def test_an_identity_center_owners_default_privileges():
         loaded, _creator_state(Role(owner, True, identity="user"))
     ).warnings
     assert "leave out schema: to cover what it creates in every schema" in warning
+
+
+def test_an_identity_center_principal_is_checked_against_the_providers():
+    providers = {"awsidc": "awsidc"}
+    loaded = _spec("redshift", **{"awsidc:jane": {"type": "user"}})
+    with pytest.raises(planner.PlanError) as err:
+        planner.make(loaded, _state(identity_providers=providers))
+    assert err.value.problems == [
+        "principals.awsidc:jane: Redshift names an Identity Center user by its "
+        "email (awsidc:jane@example.com), and refuses any other name"
+    ]
+    # an email passes; a namespace no provider has is warned about
+    loaded = _spec(
+        "redshift",
+        **{
+            "awsidc:jane@example.com": {"type": "user"},
+            "aad:analysts": {"type": "role"},
+        },
+    )
+    plan = planner.make(loaded, _state(identity_providers=providers))
+    assert plan.warnings == [
+        "principals.aad:analysts: no identity provider on this database has the "
+        "namespace aad (svv_identity_providers), so Redshift has no user or group "
+        "to link it to"
+    ]
+    # providers unknown (the view unreadable): nothing to check against
+    assert planner.make(loaded, _state()).warnings == []

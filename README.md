@@ -652,6 +652,28 @@ and `apply --only-change-set` runs exactly that file. Revokes, drops, owner
 changes and superuser access stay skipped unless someone passes their
 `--allow-` flag.
 
+`plan --format json` prints the plan as one JSON object on stdout, with the same
+exit codes. It lists each statement with its kind and the `--allow-` flag it
+needs, and the warnings and notes. A problem in the spec, or one the plan finds,
+comes as `{"errors": [...]}`. A failed connection is still reported as text on
+stderr.
+
+```json
+{
+  "target": "admin@db.example.com:dev",
+  "changes": true,
+  "add": 1, "change": 0, "remove": 1,
+  "operations": [
+    {"kind": "create", "sql": "GRANT USAGE ON SCHEMA \"mart\" TO \"analyst\"", "needs": null},
+    {"kind": "remove", "sql": "REVOKE SELECT ON TABLE \"mart\".\"t\" FROM \"analyst\"", "needs": "revoke"}
+  ],
+  "warnings": [],
+  "notes": [],
+  "change_set": "changes.json",
+  "migration": null
+}
+```
+
 [`skills/pgsesame`](skills/pgsesame/SKILL.md) is a skill that teaches an agent
 this loop. To use it with Claude Code, copy the folder to `~/.claude/skills/`
 or to your project's `.claude/skills/`.
