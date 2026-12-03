@@ -11,6 +11,11 @@ versioned entries below.
 
 ## Unreleased
 
+### Added
+
+- **Plan**: `plan --format json` prints the plan as one JSON object on stdout, for scripts and agents. It holds each statement with its kind and the `--allow-` flag it needs, the warnings, the notes, and where the change set or migration was saved. Problems in the spec or the plan come as `{"errors": [...]}`. The exit codes are the same.
+- **Identity Center**: on Redshift, plan checks an identity provider's user or role before creating it. An Identity Center user not named by email is refused at plan time, as Redshift would refuse it at apply. A namespace that no identity provider on the database has is warned about. Both come from `svv_identity_providers`, and are skipped where it can't be read.
+
 ## v0.8.3 (2026-12-02)
 
 ### Fixed

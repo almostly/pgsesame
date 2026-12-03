@@ -207,6 +207,9 @@ class State:
     # Redshift system permissions held by roles: (role, permission, lower case);
     # None where the catalog has no svv_system_privileges (older redshift-local)
     system_privileges: set[tuple[str, str]] | None = field(default_factory=set)
+    # Redshift: each identity provider's namespace and type (awsidc, azure);
+    # None where svv_identity_providers can't be read
+    identity_providers: dict[str, str] | None = None
     # who is connected, and PostgreSQL's bootstrap superuser (which stays one)
     current_user: str | None = None
     bootstrap: str | None = None

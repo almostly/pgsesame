@@ -21,9 +21,12 @@ and `sesame apply` runs it. Run it with
    `sesame validate permissions.yaml` after each edit. Validation needs no
    database.
 3. **Plan and save** to a new file for each plan:
-   `sesame plan permissions.yaml -o changes-<short-id>.json`. Exit code 0 means
-   nothing to do, 2 means changes, 1 means an error. An error that names a spec
-   entry (`masking.policies.pii: ...`) means fix that entry and plan again.
+   `sesame plan permissions.yaml -o changes-<short-id>.json --format json`.
+   Exit code 0 means nothing to do, 2 means changes, 1 means an error. The JSON
+   lists each statement with the `--allow-` flag it needs (`needs`), and the
+   warnings and notes; read the warnings, since a skipped entry shows up only
+   there. Errors come as `{"errors": [...]}`. An error that names a spec entry
+   (`masking.policies.pii: ...`) means fix that entry and plan again.
    Report any other error, such as a failed connection or login, to the user
    and leave the spec alone.
 4. **Show the plan to the user** and stop. Run `shasum -a 256` on the change

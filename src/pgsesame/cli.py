@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
+import json
 import os
 import sys
 from typing import NoReturn
@@ -106,14 +107,22 @@ DsnOption = typer.Option(
 )
 
 
-def _load(path: Path) -> spec.Spec:
+def _problems(problems: list[str], as_json: bool) -> NoReturn:
+    """Print each problem (as JSON on stdout with ``as_json``) and exit 1."""
+    if as_json:
+        print(json.dumps({"errors": problems}, indent=2))
+    else:
+        for problem in problems:
+            err.print(f"[error]✗[/error] {escape(problem)}")
+    raise typer.Exit(1)
+
+
+def _load(path: Path, as_json: bool = False) -> spec.Spec:
     """Load a spec, or print each of its problems and exit 1."""
     try:
         return spec.load(path)
     except spec.SpecError as e:
-        for problem in e.problems:
-            err.print(f"[error]✗[/error] {escape(problem)}")
-        raise typer.Exit(1) from None
+        _problems(e.problems, as_json)
 
 
 def _held(db: Connection, loaded: spec.Spec) -> AbstractContextManager[object]:
@@ -130,7 +139,7 @@ def _held(db: Connection, loaded: spec.Spec) -> AbstractContextManager[object]:
     return nullcontext()
 
 
-def _plan(loaded: spec.Spec, db: Connection) -> planner.Plan:
+def _plan(loaded: spec.Spec, db: Connection, as_json: bool = False) -> planner.Plan:
     """Read the database and return the plan that makes it match ``loaded``."""
     reader = _reader(loaded.engine)
     try:
@@ -150,12 +159,9 @@ def _plan(loaded: spec.Spec, db: Connection) -> planner.Plan:
             masks = masking.normalize(db, loaded, current)
         return planner.make(loaded, current, normalized, masks)
     except masking.MaskingError as e:
-        err.print(f"[error]✗[/error] {escape(str(e))}")
-        raise typer.Exit(1) from None
+        _problems([str(e)], as_json)
     except planner.PlanError as e:
-        for problem in e.problems:
-            err.print(f"[error]✗[/error] {escape(problem)}")
-        raise typer.Exit(1) from None
+        _problems(e.problems, as_json)
     except psycopg.errors.UndefinedTable as e:
         _missing_view(e, loaded.engine)
     except Exception as e:
@@ -581,13 +587,23 @@ def plan(
         help="Write the plan as a SQL migration in this directory "
         "(supabase/migrations); what needs an --allow flag is commented out.",
     ),
+    fmt: str = typer.Option(
+        "text",
+        "--format",
+        help="text, or json: the plan as one JSON object on stdout, for scripts "
+        "and agents.",
+    ),
 ) -> None:
     """Show the SQL that would make the database match the spec.
 
     Exits 0 when the database already matches, 2 when there are changes, 1 on
     errors, like ``terraform plan -detailed-exitcode``.
     """
-    loaded = _load(path)
+    if fmt not in ("text", "json"):
+        err.print("[error]✗[/error] --format is text or json")
+        raise typer.Exit(1)
+    as_json = fmt == "json"
+    loaded = _load(path, as_json)
     options = ConnectOptions(
         dsn,
         cluster,
@@ -604,6 +620,16 @@ def plan(
         dsql=dsql,
     )
     db = _connect(options)
+    if as_json:
+        result = _plan(loaded, db, as_json=True)
+        saved = written = None
+        if result.operations and out is not None:
+            ChangeSet.build(loaded, db.target, result.operations).save(out)
+            saved = str(out)
+        if result.operations and migration is not None:
+            written = str(_write_migration(result, db, path, migration))
+        print(json.dumps(_plan_json(result, db, saved, written), indent=2))
+        raise typer.Exit(2 if result.operations else 0)
     header("plan", _where(options, db))
     result = _plan(loaded, db)
     _warn_if_partial(result)
@@ -623,6 +649,31 @@ def plan(
         written = _write_migration(result, db, path, migration)
         console.print(f"[accent]Wrote[/accent] {escape(str(written))}")
     raise typer.Exit(2)
+
+
+def _plan_json(
+    result: planner.Plan, db: Connection, saved: str | None, migration: str | None
+) -> dict[str, object]:
+    """Return the plan as ``plan --format json`` prints it."""
+    counts = {"create": 0, "change": 0, "remove": 0}
+    for op in result.operations:
+        counts[op.kind] += 1
+    return {
+        "target": db.target,
+        "changes": bool(result.operations),
+        "add": counts["create"],
+        "change": counts["change"],
+        "remove": counts["remove"],
+        # the SQL as plan shows it: a password is masked
+        "operations": [
+            {"kind": op.kind, "sql": db.render(op.display()), "needs": op.needs}
+            for op in result.operations
+        ],
+        "warnings": ([PARTIAL] if result.partial else []) + result.warnings,
+        "notes": result.notes,
+        "change_set": saved,
+        "migration": migration,
+    }
 
 
 def _write_migration(

@@ -393,3 +393,72 @@ def test_an_identity_center_role_is_created_before_the_transaction(
         "apply failed at statement 2 of 2, only the identity provider roles before "
         "it were created" in result.output
     )
+
+
+def test_plan_as_json(tmp_path, monkeypatch):
+    import json
+
+    from pgsesame import cli, planner
+    from pgsesame.ops import Grant, Operation, Revoke
+
+    ops = [
+        Grant(grantee="r", object_type="schemas", object_name="s", privilege="usage"),
+        Revoke(grantee="r", object_type="schemas", object_name="t", privilege="usage"),
+    ]
+    planned = planner.Plan(list[Operation](ops), ["a note"], warnings=["a warning"])
+    monkeypatch.setattr(cli, "_connect", lambda options: _NoDatabase())
+    monkeypatch.setattr(cli, "_plan", lambda loaded, db, as_json=False: planned)
+    spec = tmp_path / "spec.yaml"
+    spec.write_text("version: 1\nengine: postgres\nprincipals: {}\n")
+    changes = tmp_path / "changes.json"
+    args = ["plan", str(spec), "--dsn", "host=x", "--format", "json"]
+    result = CliRunner().invoke(app, [*args, "-o", str(changes)])
+    assert result.exit_code == 2, result.output
+    assert json.loads(result.stdout) == {
+        "target": "fake:dev",
+        "changes": True,
+        "add": 1,
+        "change": 0,
+        "remove": 1,
+        "operations": [
+            {
+                "kind": "create",
+                "sql": 'GRANT USAGE ON SCHEMA "s" TO "r"',
+                "needs": None,
+            },
+            {
+                "kind": "remove",
+                "sql": 'REVOKE USAGE ON SCHEMA "t" FROM "r"',
+                "needs": "revoke",
+            },
+        ],
+        "warnings": ["a warning"],
+        "notes": ["a note"],
+        "change_set": str(changes),
+        "migration": None,
+    }
+    assert changes.exists()
+
+    # nothing to do: exit 0, and the notes still come
+    empty = planner.Plan([], ["a note"])
+    monkeypatch.setattr(cli, "_plan", lambda loaded, db, as_json=False: empty)
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["notes"] == ["a note"]
+
+
+def test_plan_as_json_lists_the_specs_problems(tmp_path):
+    import json
+
+    spec = tmp_path / "spec.yaml"
+    spec.write_text(
+        "version: 1\nengine: postgres\n"
+        "principals: {app: {type: user, member_of: [ghost]}}\n"
+    )
+    result = CliRunner().invoke(
+        app, ["plan", str(spec), "--dsn", "host=x", "--format", "json"]
+    )
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.stdout) == {
+        "errors": ["principals.app.member_of: ghost is not declared"]
+    }

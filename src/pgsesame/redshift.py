@@ -95,6 +95,8 @@ from svv_column_privileges
 
 
 # the system permissions each role holds
+IDENTITY_PROVIDERS = "select namespc, lower(type) from svv_identity_providers"
+
 SYSTEM_PRIVILEGES = """
 select identity_name, lower(system_privilege) from svv_system_privileges
 where identity_type = 'role'
@@ -260,6 +262,10 @@ def read(db: Connection, columns: bool = True) -> State:
         state.system_privileges = None
     else:
         state.system_privileges = {(role, permission) for role, permission in held}
+    try:  # an older catalog, or redshift-local, has no such view
+        state.identity_providers = dict(db.rows(IDENTITY_PROVIDERS))
+    except Exception:
+        state.identity_providers = None
     return state
 
 

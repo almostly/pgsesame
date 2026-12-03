@@ -216,6 +216,8 @@ def make(
                 plan.notes.append(f"{name} is a superuser; pgsesame leaves it alone")
                 managed.discard(name)
             continue
+        if role is None and redshift and provider_managed(name):
+            _check_provider(name, p.type, current, problems, plan.warnings)
         if role is None:
             password = os.environ.get(p.password_env) if p.password_env else None
             if p.password_env and password is None:
@@ -1066,6 +1068,31 @@ def _acting_as(plan: Plan, current: State, managed: set[str]) -> list[Operation]
         flags = [None] if None in g else sorted(f for f in g if f is not None)
         kept += [ActAs(role=role, gated=f, options=options) for f in flags]
     return kept
+
+
+def _check_provider(
+    name: str, kind: str, current: State, problems: list[str], warnings: list[str]
+) -> None:
+    """Check an identity provider's user or role before Redshift is asked to create it.
+
+    Redshift links it to the provider's user or group of that name, and refuses
+    one the provider doesn't have. Identity Center names a user by email.
+    """
+    if current.identity_providers is None:
+        return
+    namespace, rest = name.split(":", 1)
+    provider = current.identity_providers.get(namespace)
+    if provider is None:
+        warnings.append(
+            f"principals.{name}: no identity provider on this database has the "
+            f"namespace {namespace} (svv_identity_providers), so Redshift has no "
+            "user or group to link it to"
+        )
+    elif provider == "awsidc" and kind == "user" and "@" not in rest:
+        problems.append(
+            f"principals.{name}: Redshift names an Identity Center user by its "
+            f"email ({namespace}:jane@example.com), and refuses any other name"
+        )
 
 
 def _owners_can_create(
