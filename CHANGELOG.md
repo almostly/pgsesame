@@ -11,6 +11,8 @@ versioned entries below.
 
 ## Unreleased
 
+## v0.9.0 (2026-12-03)
+
 ### Added
 
 - **Plan**: `plan --format json` prints the plan as one JSON object on stdout, for scripts and agents. It holds each statement with its kind and the `--allow-` flag it needs, the warnings, the notes, and where the change set or migration was saved. Problems in the spec or the plan come as `{"errors": [...]}`. The exit codes are the same.
