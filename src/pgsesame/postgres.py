@@ -17,7 +17,7 @@ from pgsesame.state import DefaultGrant, Membership, Policy, Privilege, Role, St
 from pgsesame.state import part_sql, split
 
 ROLES = """
-select rolname, rolcanlogin, rolsuper from pg_roles
+select rolname, rolcanlogin, rolsuper, rolconnlimit from pg_roles
 """
 
 MEMBERSHIPS = """
@@ -333,8 +333,10 @@ def read(db: Connection, columns: bool = True, full: bool = True) -> State:
     and whom the connected user acts as (Aurora DSQL is read without).
     """
     state = State()
-    for name, login, superuser in db.rows(ROLES):
-        state.roles[name] = Role(name, login, superuser)
+    for name, login, superuser, limit in db.rows(ROLES):
+        state.roles[name] = Role(
+            name, login, superuser, connection_limit=None if limit < 0 else limit
+        )
     state.memberships = {Membership(m, r) for m, r in db.rows(MEMBERSHIPS)}
     state.administers = {name for name, can in db.rows(ADMINISTERS) if can}
     state.current_user = next(

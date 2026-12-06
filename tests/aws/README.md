@@ -76,6 +76,20 @@ disabled one too, `svv_user_info` has no such column, and `pg_shadow` and
 `svl_user_info` are refused to the admin. So a plan that makes a user a superuser
 notes the requirement unless the spec gives that user a `password_env`.
 
+2026-12-06 (us-east-1), connection limits, through the Data API as the namespace
+admin. Redshift's `pg_user` has no `useconnlimit`:
+the limits are in `svv_user_info.connection_limit` (text, a number or `UNLIMITED`)
+and `pg_user_info.useconnlimit`. `svv_user_info.user_name` is `char(128)`, padded,
+and leaves out `rdsdb`. Plan, apply and a second empty plan for a plain user and a
+pre-created `IAMR:` user; a limit changed by hand was put back, and one on a user
+whose spec gives none was left; import wrote every limit and planned nothing.
+Signing in as the role, through the Data API and through DuckDB 2.0.1's Redshift
+extension (`WORKGROUP` with `ACCOUNT_ID`), used the user pgsesame had made (same
+`usesysid`), and a limit of 0 refused it: `too many connections for user
+"IAMR:..."`. DuckDB keeps one connection, so a limit of 1 is enough for it.
+`IAM:admin`, the admin's own IAM user, was a superuser, so import skipped it.
+Then the role and the stack were deleted.
+
 ## Aurora PostgreSQL, express configuration
 
 A cluster made with express configuration needs no VPC or template: it is

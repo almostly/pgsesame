@@ -19,7 +19,14 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, get_args
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    StringConstraints,
+    ValidationError,
+)
 
 from pgsesame.state import qualify, schema_of, split
 
@@ -171,6 +178,13 @@ class Principal(_Model):
         None,
         description="Redshift system permissions a role has, and no others; left "
         "unmanaged when not given.",
+    )
+    connection_limit: (
+        Annotated[StrictInt, Field(ge=0)] | Literal["unlimited"] | None
+    ) = Field(
+        None,
+        description="How many connections it may have at once, or 'unlimited'; "
+        "left unmanaged when not given.",
     )
     password_env: EnvVar | None = Field(
         None, description="Environment variable holding the password."
@@ -436,6 +450,8 @@ def _check(spec: Spec) -> list[str]:
                 )
                 if getattr(p, key)
             ]
+            if p.connection_limit is not None:
+                owned.append("connection_limit")
             if owned:
                 problems.append(
                     f"{where}: a built-in role is referred to, not managed; only "
@@ -470,6 +486,14 @@ def _check(spec: Spec) -> list[str]:
         if p.attributes is not None and spec.engine != "postgres":
             problems.append(
                 f"{where}.attributes: role attributes are planned on PostgreSQL only"
+            )
+        if p.connection_limit is not None and spec.engine == "dsql":
+            problems.append(
+                f"{where}.connection_limit: Aurora DSQL has no connection limit per role"
+            )
+        elif p.connection_limit is not None and redshift and p.type != "user":
+            problems.append(
+                f"{where}.connection_limit: Redshift limits a user's connections only"
             )
         if p.system is not None and not (redshift and p.type == "role"):
             problems.append(

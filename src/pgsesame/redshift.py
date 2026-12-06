@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import sys
 import time
+from dataclasses import replace
 from typing import Any
 
 from pgsesame.db import Connection
@@ -24,6 +25,10 @@ USERS = "select usesysid, usename, usesuper from pg_user"
 # PostgreSQL's own pg_* roles and Redshift roles, as Redshift's pg_group does
 GROUPS = "select groname, grolist from pg_catalog.pg_group"
 ROLES = "select role_name from svv_roles"
+# Redshift's pg_user has no useconnlimit; connection_limit is text: a number, or
+# UNLIMITED
+# user_name is char(128), padded; rdsdb, the platform's superuser, isn't listed
+CONNECTION_LIMITS = "select trim(user_name), connection_limit from svv_user_info"
 USER_ROLES = "select user_name, role_name from svv_user_grants"
 ROLE_ROLES = "select role_name, granted_role_name from svv_role_grants"
 
@@ -162,6 +167,12 @@ def _int_array(value: Any) -> list[int]:
     return list(value)
 
 
+def _connection_limit(value: Any) -> int | None:
+    """Return svv_user_info.connection_limit as a number, or None for UNLIMITED."""
+    text = str(value).strip()
+    return int(text) if text.isdigit() else None
+
+
 def read(db: Connection, columns: bool = True) -> State:
     """Return the current state of the Redshift database ``db`` is connected to.
 
@@ -262,6 +273,19 @@ def read(db: Connection, columns: bool = True) -> State:
         state.system_privileges = None
     else:
         state.system_privileges = {(role, permission) for role, permission in held}
+    try:  # redshift-local has no svv_user_info
+        limits = dict(db.rows(CONNECTION_LIMITS))
+    except Exception:
+        limits = {}
+    # a user the view doesn't show would read as unlimited: plan none then
+    # (superusers aside, which a plan leaves alone)
+    ordinary = {name for name, role in state.roles.items() if not role.superuser}
+    state.reads_connection_limits = {*users.values()} & ordinary <= set(limits)
+    for name, limit in limits.items():
+        if name in state.roles:
+            state.roles[name] = replace(
+                state.roles[name], connection_limit=_connection_limit(limit)
+            )
     try:  # an older catalog, or redshift-local, has no such view
         state.identity_providers = dict(db.rows(IDENTITY_PROVIDERS))
     except Exception:

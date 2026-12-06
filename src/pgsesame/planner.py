@@ -38,6 +38,7 @@ from pgsesame.ops import (
     RevokeDefault,
     RevokeSystem,
     SetAttribute,
+    SetConnectionLimit,
     SetSuperuser,
     GrantSystem,
     Gate,
@@ -251,6 +252,12 @@ def make(
                 GrantSystem(role=name, permission=permission)
                 for permission in sorted(set(p.system or ()))
             ]
+            if p.connection_limit not in (None, "unlimited"):  # created unlimited
+                plan.operations.append(
+                    SetConnectionLimit(
+                        name=name, limit=p.connection_limit, identity=identity(name)
+                    )
+                )
             continue
         if role.superuser:
             plan.notes.append(
@@ -274,6 +281,17 @@ def make(
                 SetAttribute(name=name, attribute=a, enabled=a in want)
                 for a in sorted(want ^ role.attributes)
             ]
+        if p.connection_limit is not None and not current.reads_connection_limits:
+            problems.append(
+                f"principals.{name}.connection_limit: the connected user can't read "
+                "every user's connection limit (svv_user_info), so none are planned"
+            )
+        elif p.connection_limit is not None:  # not given: left as it is
+            want = None if p.connection_limit == "unlimited" else p.connection_limit
+            if role.connection_limit != want:
+                plan.operations.append(
+                    SetConnectionLimit(name=name, limit=want, identity=role.identity)
+                )
         if p.system is not None and current.system_privileges is None:
             problems.append(
                 f"principals.{name}.system: this Redshift has no "
@@ -910,6 +928,11 @@ def _within_reach(plan: Plan, current: State) -> list[Operation]:
             plan.notes.append(
                 f"{op.name}: can't change its login as this user: needs ADMIN "
                 "OPTION on it (or a superuser)"
+            )
+        elif isinstance(op, SetConnectionLimit) and not reachable(op.name):
+            plan.notes.append(
+                f"{op.name}: can't change its connection limit as this user: needs "
+                "ADMIN OPTION on it (or a superuser)"
             )
         elif isinstance(op, SetAttribute) and not reachable(op.name):
             plan.notes.append(

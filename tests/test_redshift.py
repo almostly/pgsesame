@@ -691,3 +691,24 @@ def test_superusers_are_who_the_spec_lists(dsn, tmp_path):
     assert _sesame("apply", spec, "--dsn", dsn, "--allow-superuser")[0] == 0
     code, out = _sesame("plan", spec, "--dsn", dsn)
     assert code == 0, out
+
+
+def test_a_users_connection_limit(dsn, tmp_path):
+    spec = _spec(
+        tmp_path,
+        f"""
+version: 1
+engine: redshift
+principals:
+  {P}capped:
+    type: user
+    password: disabled
+    connection_limit: 3
+""",
+    )
+    code, out = _sesame("plan", spec, "--dsn", dsn)
+    if "can't read every user's connection limit" in out:  # redshift-local
+        pytest.skip("this Redshift has no svv_user_info")
+    assert code == 2 and f'ALTER USER "{P}capped" CONNECTION LIMIT 3' in out, out
+    assert _sesame("apply", spec, "--dsn", dsn)[0] == 0
+    assert _sesame("plan", spec, "--dsn", dsn)[0] == 0

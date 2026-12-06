@@ -240,6 +240,19 @@ principals:
     attributes: [createdb, createrole]
 ```
 
+A user's connection limit is declared with `connection_limit`: a number, or
+`unlimited`. A principal without it keeps the limit it has, so limits set by hand
+stay until the spec declares them. On Redshift it is a user's only, including
+users that sign in through IAM or Identity Center (`IAM:`, `IAMR:`, `awsidc:`), and
+plan reads it from `svv_user_info`. Import writes each limit it finds:
+
+```yaml
+principals:
+  "IAMR:AWSReservedSSO_data-write_0123456789abcdef":
+    type: user
+    connection_limit: 5
+```
+
 On Redshift a role's system permissions are declared the same way, with `system`:
 Redshift grants them to roles only, and checks the names, so any of its permissions
 can be listed as GRANT writes it. Its `sys:` roles are built-in, joined with

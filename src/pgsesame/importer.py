@@ -150,6 +150,8 @@ def build(
             entry["type"] = "user" if role.login else "role"
         if role.attributes and engine == "postgres":
             entry["attributes"] = sorted(role.attributes)
+        if role.connection_limit is not None and engine != "dsql":
+            entry["connection_limit"] = role.connection_limit
         system = sorted(s for r, s in state.system_privileges or () if r == name)
         if system and redshift and entry["type"] == "role":
             entry["system"] = system

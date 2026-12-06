@@ -256,6 +256,26 @@ class AlterLogin(Operation):
         )
 
 
+class SetConnectionLimit(Operation):
+    """Cap how many connections a user (PostgreSQL: a role) may have at once."""
+
+    kind: ClassVar[Kind] = "change"
+    order: ClassVar[int] = 20
+    op: Literal["set_connection_limit"] = "set_connection_limit"
+    name: str
+    limit: int | None  # None: unlimited
+    identity: Identity = "pg"
+
+    def statement(self) -> sql.Composed:
+        """Return ALTER ROLE ... CONNECTION LIMIT, or Redshift's ALTER USER."""
+        unlimited = "UNLIMITED" if self.identity == "user" else "-1"
+        return sql.SQL("ALTER {} {} CONNECTION LIMIT {}").format(
+            sql.SQL("USER" if self.identity == "user" else "ROLE"),
+            sql.Identifier(self.name),
+            sql.SQL(unlimited) if self.limit is None else sql.Literal(self.limit),
+        )
+
+
 class SetSuperuser(Operation):
     """Make a role a superuser, or stop it being one: either way a flag of its own."""
 
@@ -1033,6 +1053,7 @@ AnyOperation = Annotated[
     | AlterLogin
     | AlterPassword
     | SetAttribute
+    | SetConnectionLimit
     | SetSuperuser
     | GrantSystem
     | RevokeSystem

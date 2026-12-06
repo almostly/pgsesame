@@ -11,6 +11,10 @@ versioned entries below.
 
 ## Unreleased
 
+### Added
+
+- **Principals**: `connection_limit` caps a user's connections: a number, or `unlimited`. Plan reads the current limit (PostgreSQL's `pg_roles`, Redshift's `svv_user_info`) and emits `ALTER ROLE` or, on Redshift, `ALTER USER ... CONNECTION LIMIT` when it differs. It works for plain users and for IAM and Identity Center users (`IAM:`, `IAMR:`, `awsidc:`). A principal without the key keeps its limit. Import writes each limit it finds, so an imported spec still plans nothing. Redshift allows it on users only, and Aurora DSQL not at all.
+
 ## v0.9.0 (2026-12-03)
 
 ### Added

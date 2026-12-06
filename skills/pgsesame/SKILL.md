@@ -63,7 +63,11 @@ the plan as a comment, and the apply job runs after merge.
   `--iam` or `--data-api` with `--workgroup`, `--cluster` or `--rds`, and
   `--dsql` alone for Aurora DSQL.
 - Keep each name's case as the database has it. On Redshift, the spec refuses
-  upper-case names, except for an Identity Center user (`awsidc:Name`).
+  upper-case names, except for IAM and Identity Center users (`IAM:`, `IAMR:`,
+  `awsidc:`).
+- A user's `connection_limit` (a number or `unlimited`) is managed only once the
+  spec gives it. Without the key, a limit set by hand stays. On Redshift only
+  users have one.
 - On Redshift, an Identity Center user is `awsidc:` plus its email, and a group
   is a role named `awsidc:` plus the group's name. Both must exist in Identity
   Center. Grant to the group's role.
