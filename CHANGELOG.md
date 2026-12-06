@@ -11,6 +11,8 @@ versioned entries below.
 
 ## Unreleased
 
+## v0.10.0 (2026-12-06)
+
 ### Added
 
 - **Foreign data**: on PostgreSQL, `foreign_tables` and `foreign_servers` are object types. A foreign table takes a table's privileges, column grants and an owner; a foreign server takes `USAGE` and an owner. Plan, apply and import cover them, and `tables` default privileges explain grants on foreign tables, as `ON TABLES` covers them. Before, pgsesame skipped foreign tables entirely, so import left their grants out without saying so. This covers lake data read through PostgreSQL: Aurora PostgreSQL's Iceberg and Parquet foreign tables, and pg_lake's file tables.
