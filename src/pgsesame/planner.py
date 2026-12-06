@@ -615,7 +615,7 @@ def _exposed(spec: Spec, current: State, operations: list[Operation]) -> list[st
     }
     reach: dict[str, dict[str, set[str]]] = {}
     for p in held:
-        if p.object_type not in ("tables", "views", "columns"):
+        if p.object_type not in ("tables", "views", "foreign_tables", "columns"):
             continue
         if p.privilege not in _ROW_PRIVILEGES:
             continue
@@ -645,7 +645,12 @@ def _exposed(spec: Spec, current: State, operations: list[Operation]) -> list[st
         switchable = (
             current.rls_switchable is None or relation in current.rls_switchable
         )
-        if rls.get(relation) is False and switchable:
+        if relation in current.objects.get("foreign_tables", ()):
+            warnings.append(
+                f"{relation}: a foreign table, and {who} can reach it: every row "
+                "its server returns is open to them"
+            )
+        elif rls.get(relation) is False and switchable:
             warnings.append(
                 f"{relation}: row-level security is off, and {who} can reach it: "
                 "every row is open to them"
@@ -708,27 +713,31 @@ def _exposed_by_default(
     return warnings
 
 
-def _scope(principal) -> tuple[set[str], set[str]]:
-    """Return the schemas and databases a built-in role's privileges name."""
+def _scope(principal) -> tuple[set[str], set[tuple[str, str]]]:
+    """Return the schemas, databases and foreign servers a built-in role's grants name.
+
+    Databases and foreign servers are (type, name), so one of each with the same
+    name stay apart.
+    """
     schemas: set[str] = set()
-    databases: set[str] = set()
+    unqualified: set[tuple[str, str]] = set()
     for kind, grants in principal.privileges.items():
         for patterns in grants.values():
             for pattern in patterns:
                 if kind in UNQUALIFIED:
-                    databases.add(pattern)
+                    unqualified.add((kind, pattern))
                 elif kind == "schemas":
                     schemas.add(pattern)
                 else:
                     schemas.add(schema_of(pattern))
-    return schemas, databases
+    return schemas, unqualified
 
 
-def _in_scope(p: Privilege, scope: tuple[set[str], set[str]]) -> bool:
+def _in_scope(p: Privilege, scope: tuple[set[str], set[tuple[str, str]]]) -> bool:
     """Return whether a grant is on an object the spec's scope covers."""
-    schemas, databases = scope
+    schemas, unqualified = scope
     if p.object_type in UNQUALIFIED:
-        return p.object_name in databases
+        return (p.object_type, p.object_name) in unqualified
     if p.object_type == "schemas":
         return p.object_name in schemas
     return schema_of(p.object_name) in schemas
@@ -966,7 +975,7 @@ def _plan_defaults(
     identity,
     problems: list[str],
     managed: set[str],
-    scope: dict[str, tuple[set[str], set[str]]],
+    scope: dict[str, tuple[set[str], set[tuple[str, str]]]],
     notes: list[str],
 ) -> list[Operation]:
     """Plan default privileges: what the spec's principals get on future objects.

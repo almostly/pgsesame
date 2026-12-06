@@ -144,7 +144,7 @@ PRIVILEGES: dict[str, dict[str, set[str]]] = {
         **_COMMON,
         "tables": _COMMON["tables"] | {"trigger", "maintain"},
         # a foreign table takes a table's privileges; its wrapper decides which work
-        "foreign_tables": _COMMON["tables"] | {"trigger"},
+        "foreign_tables": _COMMON["tables"] | {"trigger", "maintain"},
         "foreign_servers": {"usage"},
     },
     # Aurora DSQL: no database privileges (GRANT ... ON DATABASE is unsupported)
@@ -564,6 +564,11 @@ def _check(spec: Spec) -> list[str]:
                     qualify(*parts) != pattern
                 ):
                     problems.append(f"{where}: {pattern}: {_written(pattern)}")
+                elif kind in UNQUALIFIED and pattern.endswith(".*"):
+                    problems.append(
+                        f"{where}: {pattern}: {kind.replace('_', ' ')} are named "
+                        "without a schema"
+                    )
                 elif kind == "functions" and len(parts) != 2:
                     problems.append(
                         f"{where}: {pattern}: a function is schema.name, "
