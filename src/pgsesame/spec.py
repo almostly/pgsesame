@@ -180,7 +180,7 @@ class Principal(_Model):
         "unmanaged when not given.",
     )
     connection_limit: (
-        Annotated[StrictInt, Field(ge=0)] | Literal["unlimited"] | None
+        Annotated[StrictInt, Field(ge=0, le=2**31 - 1)] | Literal["unlimited"] | None
     ) = Field(
         None,
         description="How many connections it may have at once, or 'unlimited'; "

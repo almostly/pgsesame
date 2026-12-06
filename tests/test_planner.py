@@ -2237,6 +2237,18 @@ def test_connection_limits_where_they_exist():
         _spec("dsql", app={"type": "user", "connection_limit": 3})
     with pytest.raises(spec.SpecError, match="referred to, not managed"):
         _spec(anon={"type": "builtin", "connection_limit": 0})
-    for wrong in (-1, True, "5", "none"):
+    for wrong in (-1, 2**31, True, "5", "none"):
         with pytest.raises(spec.SpecError):
             _spec(app={"type": "user", "connection_limit": wrong})
+
+
+def test_import_writes_no_limits_it_could_not_all_read():
+    from pgsesame import importer
+
+    state = _state(
+        Role("analyst", True, identity="user", connection_limit=3),
+        reads_connection_limits=False,
+    )
+    written, notes = importer.build(state, "redshift")
+    assert "connection_limit" not in written["principals"]["analyst"]
+    assert any("connection limits weren't written" in n for n in notes)
