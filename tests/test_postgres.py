@@ -1008,7 +1008,7 @@ def test_connection_limits(dsn, tmp_path):
     _needs_superuser(dsn)
     spec = _spec(tmp_path, CONNECTION_LIMITS)
     code, out = _sesame("plan", spec, "--dsn", dsn)
-    assert code == 2 and f'~ ALTER ROLE "{P}app" CONNECTION LIMIT 5' in out, out
+    assert code == 2 and f'+ CREATE ROLE "{P}app" LOGIN CONNECTION LIMIT 5' in out, out
     assert _sesame("apply", spec, "--dsn", dsn)[0] == 0
     assert _sesame("plan", spec, "--dsn", dsn)[0] == 0
     with psycopg.connect(dsn, autocommit=True) as conn:

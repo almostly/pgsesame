@@ -709,6 +709,7 @@ principals:
     code, out = _sesame("plan", spec, "--dsn", dsn)
     if "can't read every user's connection limit" in out:  # redshift-local
         pytest.skip("this Redshift has no svv_user_info")
-    assert code == 2 and f'ALTER USER "{P}capped" CONNECTION LIMIT 3' in out, out
+    assert code == 2, out
+    assert f'CREATE USER "{P}capped" PASSWORD DISABLE CONNECTION LIMIT 3' in out, out
     assert _sesame("apply", spec, "--dsn", dsn)[0] == 0
     assert _sesame("plan", spec, "--dsn", dsn)[0] == 0

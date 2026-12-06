@@ -509,6 +509,10 @@ def _run(db: Connection, runnable: list, alone: int) -> None:
     except StatementFailed as e:
         index = None if e.index is None else alone + e.index
         raise StatementFailed(index, len(runnable), e.error) from e
+    except Exception as e:  # the Data API's: the statements run alone stay
+        if not alone:
+            raise
+        raise StatementFailed(None, len(runnable), e) from e
 
 
 def _failed(runnable: list, e: StatementFailed, db: Connection) -> str:
@@ -870,8 +874,8 @@ def apply(
                 allow_revoke, allow_drop, allow_owner, allow_superuser
             )
             skipped = [op for op in result.operations if op not in runnable]
-            # Redshift creates an identity provider's group role only outside a
-            # transaction: those run first, each on its own
+            # Redshift creates an identity provider's group role, and alters its
+            # user, only outside a transaction: those run first, each on its own
             alone = [op for op in runnable if op.alone]
             runnable = alone + [op for op in runnable if not op.alone]
             if not runnable:
@@ -897,11 +901,11 @@ def apply(
                         if e.index is not None
                         else ""
                     )
-                    # the identity provider roles before the transaction stay
-                    created = alone and (e.index is None or e.index >= len(alone))
+                    # the identity provider statements before the transaction stay
+                    done = alone and (e.index is None or e.index > 0)
                     changed = (
-                        "only the identity provider roles before it were created"
-                        if created
+                        "only the identity provider statements before it were applied"
+                        if done
                         else "nothing was changed"
                     )
                     err.print(

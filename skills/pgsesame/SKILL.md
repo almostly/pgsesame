@@ -39,7 +39,10 @@ and `sesame apply` runs it. Run it with
    plan exits 0, or 2 with only the statements apply skipped.
 
 On PostgreSQL, Supabase and Redshift, apply runs in one transaction, so a
-failed apply changes nothing. Aurora DSQL runs each statement in its own
+failed apply changes nothing. The exception is Redshift's identity provider
+statements (creating an `awsidc:` group role, or changing an `awsidc:` user's
+connection limit): Redshift refuses them inside a transaction, so they run
+first, each on its own, and stay applied if a later statement fails. Aurora DSQL runs each statement in its own
 transaction: a failed apply there leaves the statements before the failure in
 place, so plan again and show the user what remains.
 
