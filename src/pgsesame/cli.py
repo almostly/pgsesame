@@ -509,6 +509,10 @@ def _run(db: Connection, runnable: list, alone: int) -> None:
     except StatementFailed as e:
         index = None if e.index is None else alone + e.index
         raise StatementFailed(index, len(runnable), e.error) from e
+    except Exception as e:  # the Data API's: the statements run alone stay
+        if not alone:
+            raise
+        raise StatementFailed(None, len(runnable), e) from e
 
 
 def _failed(runnable: list, e: StatementFailed, db: Connection) -> str:

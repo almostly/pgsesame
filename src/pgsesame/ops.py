@@ -14,7 +14,14 @@ import re
 from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, cast
 
 from psycopg import sql
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    model_validator,
+)
 
 from pgsesame.spec import ATTRIBUTES, PRIVILEGES, one_expression, provider_managed
 from pgsesame.state import Identity, parent, split
@@ -166,6 +173,13 @@ class CreateRole(Operation):
     password_env: str | None = None
     password_disabled: bool = False
     connection_limit: int | None = None  # None: unlimited, as a principal is created
+
+    @model_validator(mode="after")
+    def _limit_where_it_exists(self) -> CreateRole:
+        """Refuse a connection limit on a Redshift group or role: neither has one."""
+        if self.connection_limit is not None and self.identity in ("group", "role"):
+            raise ValueError(f"a Redshift {self.identity} has no connection limit")
+        return self
 
     @property
     def alone(self) -> bool:

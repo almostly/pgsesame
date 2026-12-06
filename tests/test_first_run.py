@@ -446,6 +446,50 @@ def test_a_failed_statement_before_the_transaction_names_what_ran(
         assert expected in result.output, result.output
 
 
+def test_a_failed_data_api_batch_names_the_statements_run_before_it(
+    tmp_path, monkeypatch
+):
+    from psycopg import sql
+
+    from pgsesame import cli, planner
+    from pgsesame.ops import Grant, SetConnectionLimit
+
+    ops = [
+        SetConnectionLimit(name="awsidc:a@example.com", limit=1, identity="user"),
+        Grant(
+            grantee="analyst",
+            object_type="schemas",
+            object_name="s",
+            privilege="usage",
+            grantee_identity="user",
+        ),
+    ]
+
+    class BatchRefused(_NoDatabase):
+        """A connection whose transaction fails as the Data API's batch does."""
+
+        def run_alone(self, statement: sql.Composed) -> None:
+            """Run it."""
+
+        def run(self, statements: list[sql.Composed]) -> None:
+            """Refuse the batch, as a whole."""
+            raise aws.DataApiError("batch refused")
+
+    monkeypatch.setattr(cli, "_connect", lambda options: BatchRefused())
+    monkeypatch.setattr(cli, "_plan", lambda loaded, db: planner.Plan(list(ops), []))
+    spec = tmp_path / "spec.yaml"
+    spec.write_text("version: 1\nengine: redshift\nprincipals: {}\n")
+    result = CliRunner().invoke(
+        app, ["apply", str(spec), "--dsn", "host=x"], env={"NO_COLOR": "1"}
+    )
+    assert result.exit_code == 1, result.output
+    assert (
+        "apply failed, only the identity provider statements before it were applied"
+        in result.output
+    ), result.output
+    assert "batch refused" in result.output
+
+
 def test_plan_as_json(tmp_path, monkeypatch):
     import json
 

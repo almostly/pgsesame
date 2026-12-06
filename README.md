@@ -273,9 +273,9 @@ email, as in `awsidc:jane@example.com`, and a group is a role named after it, as
 `awsidc:data-analysts` (another identity provider's namespace works the same
 way). pgsesame creates them ahead of sign-in, as AWS documents. Redshift links each
 to the Identity Center user or group, refuses one that Identity Center doesn't
-have, and creates a group's role only outside a transaction, so apply runs those
-first, each on its own. If the apply then fails, those roles stay; plan again to
-see the rest. A user is created with PASSWORD DISABLE. Grant privileges to the
+have, and creates a group's role or changes a user's `connection_limit` only
+outside a transaction, so apply runs those first, each on its own. If the apply
+then fails, those changes stay; plan again to see the rest. A user is created with PASSWORD DISABLE. Grant privileges to the
 group role: Identity Center gives a user its group roles when it signs in.
 
 ```yaml

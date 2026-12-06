@@ -224,6 +224,16 @@ def test_a_limit_is_set_as_a_principal_is_created():
         assert stored == op
 
 
+def test_a_limit_on_a_redshift_group_or_role_is_refused():
+    from pydantic import ValidationError
+
+    from pgsesame.ops import CreateRole
+
+    for identity in ("group", "role"):
+        with pytest.raises(ValidationError, match="has no connection limit"):
+            CreateRole(name="analysts", identity=identity, connection_limit=3)
+
+
 def test_only_an_identity_providers_user_is_altered_alone():
     users = ["awsidc:jane@example.com", "okta:jane", "IAM:jane", "IAMR:etl", "analyst"]
     alone = [
