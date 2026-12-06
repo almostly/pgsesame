@@ -150,6 +150,12 @@ def build(
             entry["type"] = "user" if role.login else "role"
         if role.attributes and engine == "postgres":
             entry["attributes"] = sorted(role.attributes)
+        if (
+            role.connection_limit is not None
+            and engine != "dsql"
+            and state.reads_connection_limits
+        ):
+            entry["connection_limit"] = role.connection_limit
         system = sorted(s for r, s in state.system_privileges or () if r == name)
         if system and redshift and entry["type"] == "role":
             entry["system"] = system
@@ -290,6 +296,11 @@ def build(
                         principals[name] = {"type": "builtin"}  # referred to
     if any(schema_of(t) not in platform_schemas for t, _ in state.policies):
         notes.append("row-level security isn't imported yet; add it by hand")
+    if not state.reads_connection_limits:
+        notes.append(
+            "connection limits weren't written: not every user's could be read "
+            "(svv_user_info)"
+        )
     notes += public_create_notes(state, schemas)
     return spec, sorted(set(notes))
 

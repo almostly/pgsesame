@@ -992,6 +992,47 @@ def test_role_attributes(dsn, tmp_path):
     assert _sesame("plan", str(imported), "--dsn", dsn)[0] == 0
 
 
+CONNECTION_LIMITS = f"""
+version: 1
+engine: postgres
+principals:
+  {P}app:
+    type: user
+    connection_limit: 5
+  {P}batch:
+    type: user
+"""
+
+
+def test_connection_limits(dsn, tmp_path):
+    _needs_superuser(dsn)
+    spec = _spec(tmp_path, CONNECTION_LIMITS)
+    code, out = _sesame("plan", spec, "--dsn", dsn)
+    assert code == 2 and f'~ ALTER ROLE "{P}app" CONNECTION LIMIT 5' in out, out
+    assert _sesame("apply", spec, "--dsn", dsn)[0] == 0
+    assert _sesame("plan", spec, "--dsn", dsn)[0] == 0
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        conn.execute(f"ALTER ROLE {P}app CONNECTION LIMIT 9")  # drift
+        conn.execute(f"ALTER ROLE {P}batch CONNECTION LIMIT 2")  # not in the spec
+    code, out = _sesame("plan", spec, "--dsn", dsn)
+    assert code == 2 and f'ALTER ROLE "{P}app" CONNECTION LIMIT 5' in out, out
+    assert f'"{P}batch" CONNECTION' not in out, out  # not given: left alone
+    assert _sesame("apply", spec, "--dsn", dsn)[0] == 0
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute(
+            "SELECT rolname, rolconnlimit FROM pg_roles WHERE rolname LIKE %s "
+            "ORDER BY 1",
+            (f"{P}%",),
+        ).fetchall() == [(f"{P}app", 5), (f"{P}batch", 2)]
+
+    # import writes the limits, so its spec plans nothing
+    imported = tmp_path / "imported.yaml"
+    assert _sesame("import", "--dsn", dsn, "--prefix", P, "-o", str(imported))[0] == 0
+    text = imported.read_text()
+    assert "connection_limit: 5" in text and "connection_limit: 2" in text
+    assert _sesame("plan", str(imported), "--dsn", dsn)[0] == 0
+
+
 def test_an_admin_sets_only_the_attributes_it_holds(dsn, tmp_path):
     with psycopg.connect(dsn) as conn:
         if conn.info.server_version < 160000:

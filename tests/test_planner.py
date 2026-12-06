@@ -2171,3 +2171,84 @@ def test_an_identity_center_principal_is_checked_against_the_providers():
     ]
     # providers unknown (the view unreadable): nothing to check against
     assert planner.make(loaded, _state()).warnings == []
+
+
+def test_a_connection_limit_is_set_once_the_spec_gives_one():
+    created = planner.make(_spec(app={"type": "user", "connection_limit": 5}), _state())
+    assert _statements(created)[1:] == ['ALTER ROLE "app" CONNECTION LIMIT 5']
+    # a new role has no limit: nothing to set
+    unlimited = planner.make(
+        _spec(app={"type": "user", "connection_limit": "unlimited"}), _state()
+    )
+    assert [type(op).__name__ for op in unlimited.operations] == ["CreateRole"]
+    capped = Role("app", True, connection_limit=10)
+    lifted = planner.make(
+        _spec(app={"type": "user", "connection_limit": "unlimited"}), _state(capped)
+    )
+    assert _statements(lifted) == ['ALTER ROLE "app" CONNECTION LIMIT -1']
+    same = planner.make(
+        _spec(app={"type": "user", "connection_limit": 10}), _state(capped)
+    )
+    assert same.operations == []
+    # no connection_limit key: a limit set by hand stays
+    assert planner.make(_spec(app={"type": "user"}), _state(capped)).operations == []
+
+
+def test_a_redshift_users_connection_limit_federated_or_not():
+    shared = "IAMR:AWSReservedSSO_data-platform-admin_65585f118c4b9695"
+    loaded = _spec(
+        "redshift",
+        **{
+            "analyst": {"type": "user", "connection_limit": 3},
+            shared: {"type": "user", "connection_limit": 2},
+            "awsidc:jane@example.com": {
+                "type": "user",
+                "connection_limit": "unlimited",
+            },
+        },
+    )
+    current = _state(
+        Role("analyst", True, identity="user", connection_limit=5),
+        Role(shared, True, identity="user"),
+        Role("awsidc:jane@example.com", True, identity="user", connection_limit=4),
+    )
+    assert _statements(planner.make(loaded, current)) == [
+        'ALTER USER "IAMR:AWSReservedSSO_data-platform-admin_65585f118c4b9695" '
+        "CONNECTION LIMIT 2",
+        'ALTER USER "analyst" CONNECTION LIMIT 3',
+        'ALTER USER "awsidc:jane@example.com" CONNECTION LIMIT UNLIMITED',
+    ]
+    # svv_user_info unreadable, or not showing every user: refused, not guessed
+    unread = _state(
+        Role("analyst", True, identity="user"), reads_connection_limits=False
+    )
+    with pytest.raises(
+        planner.PlanError, match="can't read every user's connection limit"
+    ):
+        planner.make(
+            _spec("redshift", analyst={"type": "user", "connection_limit": 3}), unread
+        )
+
+
+def test_connection_limits_where_they_exist():
+    with pytest.raises(spec.SpecError, match="limits a user's connections only"):
+        _spec("redshift", analysts={"type": "role", "connection_limit": 3})
+    with pytest.raises(spec.SpecError, match="no connection limit per role"):
+        _spec("dsql", app={"type": "user", "connection_limit": 3})
+    with pytest.raises(spec.SpecError, match="referred to, not managed"):
+        _spec(anon={"type": "builtin", "connection_limit": 0})
+    for wrong in (-1, 2**31, True, "5", "none"):
+        with pytest.raises(spec.SpecError):
+            _spec(app={"type": "user", "connection_limit": wrong})
+
+
+def test_import_writes_no_limits_it_could_not_all_read():
+    from pgsesame import importer
+
+    state = _state(
+        Role("analyst", True, identity="user", connection_limit=3),
+        reads_connection_limits=False,
+    )
+    written, notes = importer.build(state, "redshift")
+    assert "connection_limit" not in written["principals"]["analyst"]
+    assert any("connection limits weren't written" in n for n in notes)

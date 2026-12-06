@@ -84,6 +84,8 @@ class Role:
     identity: Identity = "pg"
     # PostgreSQL: CREATEDB, CREATEROLE, REPLICATION, BYPASSRLS, as the spec spells them
     attributes: frozenset[str] = frozenset()
+    # how many connections it may have at once; None: unlimited
+    connection_limit: int | None = None
 
 
 @dataclass(frozen=True, order=True)
@@ -210,6 +212,8 @@ class State:
     # Redshift: each identity provider's namespace and type (awsidc, azure);
     # None where svv_identity_providers can't be read
     identity_providers: dict[str, str] | None = None
+    # False where the catalog doesn't show connection limits (redshift-local)
+    reads_connection_limits: bool = True
     # who is connected, and PostgreSQL's bootstrap superuser (which stays one)
     current_user: str | None = None
     bootstrap: str | None = None

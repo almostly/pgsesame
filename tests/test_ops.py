@@ -1,9 +1,11 @@
 """The SQL each operation renders to (no database)."""
 
 import pytest
+from pydantic import TypeAdapter
 
 from pgsesame.ops import AddMember, AlterLogin, AlterOwner, CreateRole, Grant
-from pgsesame.ops import RemoveMember, Revoke
+from pgsesame.ops import AnyOperation, RemoveMember, Revoke, SetConnectionLimit
+from pgsesame.redshift import _connection_limit
 
 
 @pytest.mark.parametrize(
@@ -172,3 +174,38 @@ def test_column_grants_name_the_column_and_its_table():
         revoke.statement().as_string(None)
         == 'REVOKE UPDATE ("email") ON TABLE "crm"."c" FROM ROLE "bi"'
     )
+
+
+def test_a_connection_limit_on_postgresql_and_redshift():
+    cases = [
+        (
+            SetConnectionLimit(name="app", limit=5),
+            'ALTER ROLE "app" CONNECTION LIMIT 5',
+        ),
+        (
+            SetConnectionLimit(name="app", limit=None),
+            'ALTER ROLE "app" CONNECTION LIMIT -1',
+        ),
+        (
+            SetConnectionLimit(name="IAM:jane", limit=0, identity="user"),
+            'ALTER USER "IAM:jane" CONNECTION LIMIT 0',
+        ),
+        (
+            SetConnectionLimit(name="bob", limit=None, identity="user"),
+            'ALTER USER "bob" CONNECTION LIMIT UNLIMITED',
+        ),
+    ]
+    for op, expected in cases:
+        assert op.statement().as_string() == expected
+        # a change set stores it and reads it back
+        stored = TypeAdapter(AnyOperation).validate_json(op.model_dump_json())
+        assert stored == op
+
+
+def test_redshifts_connection_limit_is_read_as_a_number_or_unlimited():
+    assert [_connection_limit(v) for v in ("UNLIMITED", "5", " 12 ", 0)] == [
+        None,
+        5,
+        12,
+        0,
+    ]
