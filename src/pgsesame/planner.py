@@ -44,7 +44,7 @@ from pgsesame.ops import (
     Gate,
 )
 from pgsesame import masking
-from pgsesame.spec import ATTRIBUTES, PRIVILEGES, Spec, provider_managed
+from pgsesame.spec import ATTRIBUTES, PRIVILEGES, UNQUALIFIED, Spec, provider_managed
 from pgsesame.state import DefaultGrant, Identity, Membership, Privilege, State
 from pgsesame.state import parent, schema_of
 
@@ -57,6 +57,8 @@ PLANNED_TYPES = (
     "sequences",
     "columns",
     "functions",
+    "foreign_tables",
+    "foreign_servers",
 )
 
 
@@ -445,6 +447,7 @@ def make(
             return p.grantee in (
                 owner_of.get(("tables", table)),
                 owner_of.get(("views", table)),
+                owner_of.get(("foreign_tables", table)),
             )
         return owner_of.get((p.object_type, p.object_name)) == p.grantee
 
@@ -460,8 +463,10 @@ def make(
 
     def explained(p: Privilege) -> bool:
         """Return whether one of the spec's default privileges gave this grant."""
-        # ON TABLES covers views too
-        kind = "tables" if p.object_type == "views" else p.object_type
+        # ON TABLES covers views and foreign tables too
+        kind = (
+            "tables" if p.object_type in ("views", "foreign_tables") else p.object_type
+        )
         if kind not in ("tables", "sequences", "functions", "schemas"):
             return False
         schema = schema_of(p.object_name)
@@ -710,7 +715,7 @@ def _scope(principal) -> tuple[set[str], set[str]]:
     for kind, grants in principal.privileges.items():
         for patterns in grants.values():
             for pattern in patterns:
-                if kind == "databases":
+                if kind in UNQUALIFIED:
                     databases.add(pattern)
                 elif kind == "schemas":
                     schemas.add(pattern)
@@ -722,7 +727,7 @@ def _scope(principal) -> tuple[set[str], set[str]]:
 def _in_scope(p: Privilege, scope: tuple[set[str], set[str]]) -> bool:
     """Return whether a grant is on an object the spec's scope covers."""
     schemas, databases = scope
-    if p.object_type == "databases":
+    if p.object_type in UNQUALIFIED:
         return p.object_name in databases
     if p.object_type == "schemas":
         return p.object_name in schemas
@@ -1307,7 +1312,7 @@ def _platforms(schema: str, current: State) -> bool:
 def _in_managed_schemas(p: Privilege, spec: Spec) -> bool:
     """Return whether manage.schemas (if any) covers the privilege's object."""
     schemas = spec.manage.schemas
-    if not schemas or p.object_type == "databases":
+    if not schemas or p.object_type in UNQUALIFIED:
         return True
     schema = p.object_name if p.object_type == "schemas" else schema_of(p.object_name)
     return schema in schemas

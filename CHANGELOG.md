@@ -13,6 +13,7 @@ versioned entries below.
 
 ### Added
 
+- **Foreign data**: on PostgreSQL, `foreign_tables` and `foreign_servers` are object types. A foreign table takes a table's privileges, column grants and an owner; a foreign server takes `USAGE` and an owner. Plan, apply and import cover them, and `tables` default privileges explain grants on foreign tables, as `ON TABLES` covers them. Before, pgsesame skipped foreign tables entirely, so import left their grants out without saying so. This covers lake data read through PostgreSQL: Aurora PostgreSQL's Iceberg and Parquet foreign tables, and pg_lake's file tables.
 - **Principals**: `connection_limit` caps a user's connections: a number, or `unlimited`. Plan reads the current limit (PostgreSQL's `pg_roles`, Redshift's `svv_user_info`) and emits `ALTER ROLE` or, on Redshift, `ALTER USER ... CONNECTION LIMIT` when it differs. It works for plain users and for IAM and Identity Center users (`IAM:`, `IAMR:`, `awsidc:`). A principal without the key keeps its limit. Import writes each limit it finds, so an imported spec still plans nothing. Redshift allows it on users only, and Aurora DSQL not at all.
 
 ## v0.9.0 (2026-12-03)

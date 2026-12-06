@@ -517,6 +517,35 @@ it, so the rest still applies. An Identity Center user's group roles don't count
 here, as Redshift grants them at sign-in: grant it CREATE itself, or leave out
 `schema:` to cover what it creates in every schema.
 
+### Foreign tables and lake data
+
+On PostgreSQL, foreign tables and foreign servers are granted like the rest:
+`foreign_tables` takes a table's privileges, and `foreign_servers` takes `USAGE`,
+which a role needs to create foreign tables on the server. Both can be owned and
+imported, and `tables` default privileges cover foreign tables, as
+PostgreSQL's `ON TABLES` does. This is how lake data read through PostgreSQL is
+granted: Aurora PostgreSQL's Iceberg and Parquet foreign tables, on
+`aurora_analytics_server`, and pg_lake's file tables, on its `pg_lake` server.
+There the server reads S3 with its own credentials, so the grants decide who
+reads what:
+
+```yaml
+principals:
+  analyst:
+    type: role
+    privileges:
+      schemas: {usage: [lake]}
+      foreign_tables: {select: [lake.*]}
+  etl:
+    type: user
+    privileges:
+      foreign_servers: {usage: [aurora_analytics_server]}
+```
+
+pg_lake's own roles (`lake_read`, `lake_write`, `lake_read_write`) are declared
+`type: builtin` and joined with `member_of`. Each one reads or writes any URL the
+server's credentials reach, whatever the table grants say.
+
 ### Tables that are rebuilt
 
 A grant belongs to one table, so a tool that rebuilds tables (dbt's table

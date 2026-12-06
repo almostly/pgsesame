@@ -2252,3 +2252,36 @@ def test_import_writes_no_limits_it_could_not_all_read():
     written, notes = importer.build(state, "redshift")
     assert "connection_limit" not in written["principals"]["analyst"]
     assert any("connection limits weren't written" in n for n in notes)
+
+
+def test_foreign_data_is_postgresqls():
+    loaded = _spec(
+        analyst={
+            "type": "role",
+            "privileges": {
+                "foreign_tables": {"select": ["lake.*"]},
+                "foreign_servers": {"usage": ["lake_server"]},
+            },
+        }
+    )
+    current = _state(
+        Role("analyst", False),
+        objects={
+            "schemas": {"lake"},
+            "foreign_tables": {"lake.orders"},
+            "foreign_servers": {"lake_server"},
+        },
+    )
+    assert _statements(planner.make(loaded, current)) == [
+        'GRANT USAGE ON FOREIGN SERVER "lake_server" TO "analyst"',
+        'GRANT SELECT ON TABLE "lake"."orders" TO "analyst"',
+    ]
+    for engine in ("redshift", "dsql"):
+        with pytest.raises(spec.SpecError, match="foreign data is PostgreSQL's"):
+            _spec(
+                engine,
+                analyst={
+                    "type": "role",
+                    "privileges": {"foreign_tables": {"select": ["lake.*"]}},
+                },
+            )

@@ -36,6 +36,7 @@ from pgsesame.spec import (
     OWNABLE,
     PRIVILEGES,
     UNMASKED_PREFIX,
+    UNQUALIFIED,
 )
 from pgsesame.state import Privilege, State, qualify, schema_of, split
 
@@ -54,8 +55,8 @@ SUPABASE_API_ROLES = ("anon", "authenticated", "service_role")
 
 
 def _schema(p: Privilege) -> str | None:
-    """Return the schema a grant is in; None for a database."""
-    if p.object_type == "databases":
+    """Return the schema a grant is in; None for a database or a foreign server."""
+    if p.object_type in UNQUALIFIED:
         return None
     if p.object_type == "schemas":
         return p.object_name
@@ -196,8 +197,8 @@ def build(
         for (kind, obj), owner in sorted(state.owners.items()):
             if owner != name or kind not in OWNABLE[engine]:
                 continue
-            schema = obj if kind == "schemas" else schema_of(obj)
-            if kind == "databases" or (
+            schema = obj if kind in ("schemas", *UNQUALIFIED) else schema_of(obj)
+            if kind in UNQUALIFIED or (
                 (not in_scope or schema in in_scope) and schema not in platform_schemas
             ):
                 owned[kind].append(obj)
@@ -479,15 +480,18 @@ def _builtins(
                 out.setdefault(p.grantee, set()).add(p)
         for name, grants in out.items():
             schemas = {_schema(p) for p in grants} - {None}
-            databases = {p.object_name for p in grants if p.object_type == "databases"}
+            databases = {
+                (p.object_type, p.object_name)
+                for p in grants
+                if p.object_type in UNQUALIFIED
+            }
             grants |= {
                 p
                 for p in state.privileges
                 if p.grantee == name
                 and kept(p)
                 and (
-                    _schema(p) in schemas
-                    or (p.object_type == "databases" and p.object_name in databases)
+                    _schema(p) in schemas or (p.object_type, p.object_name) in databases
                 )
             }
         if sum(len(grants) for grants in out.values()) == before:
