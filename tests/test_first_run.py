@@ -344,17 +344,18 @@ def test_a_failed_apply_names_the_statement(index, tmp_path, monkeypatch):
         )
 
 
-def test_an_identity_center_role_is_created_before_the_transaction(
-    tmp_path, monkeypatch
-):
+def test_identity_center_statements_run_before_the_transaction(tmp_path, monkeypatch):
     from psycopg import sql
 
     from pgsesame import cli, planner
     from pgsesame.db import StatementFailed
-    from pgsesame.ops import CreateRole, Grant
+    from pgsesame.ops import CreateRole, Grant, SetConnectionLimit
 
     ops = [
         CreateRole(name="awsidc:analysts", identity="role"),
+        # an external user: Redshift refuses ALTER EXTERNAL USER in a transaction
+        SetConnectionLimit(name="awsidc:jane@example.com", limit=10, identity="user"),
+        SetConnectionLimit(name="IAMR:etl", limit=5, identity="user"),
         Grant(
             grantee="awsidc:analysts",
             object_type="schemas",
@@ -386,13 +387,63 @@ def test_an_identity_center_role_is_created_before_the_transaction(
     )
     assert ran == [
         ("alone", 'CREATE ROLE "awsidc:analysts"'),
+        ("alone", 'ALTER USER "awsidc:jane@example.com" CONNECTION LIMIT 10'),
+        ("transaction", 'ALTER USER "IAMR:etl" CONNECTION LIMIT 5'),
         ("transaction", 'GRANT USAGE ON SCHEMA "s" TO ROLE "awsidc:analysts"'),
     ]
     assert result.exit_code == 1, result.output
     assert (
-        "apply failed at statement 2 of 2, only the identity provider roles before "
-        "it were created" in result.output
+        "apply failed at statement 3 of 4, only the identity provider statements "
+        "before it were applied" in result.output
     )
+
+
+def test_a_failed_statement_before_the_transaction_names_what_ran(
+    tmp_path, monkeypatch
+):
+    from psycopg import sql
+
+    from pgsesame import cli, planner
+    from pgsesame.ops import SetConnectionLimit
+
+    ops = [
+        SetConnectionLimit(name="awsidc:a@example.com", limit=1, identity="user"),
+        SetConnectionLimit(name="awsidc:b@example.com", limit=1, identity="user"),
+    ]
+
+    class FailsSecond(_NoDatabase):
+        """A connection whose second statement outside a transaction fails."""
+
+        calls = 0
+
+        def run_alone(self, statement: sql.Composed) -> None:
+            """Fail the second call."""
+            FailsSecond.calls += 1
+            if FailsSecond.calls == 2:
+                raise Exception("permission denied")
+
+        def run(self, statements: list[sql.Composed]) -> None:
+            """Run nothing: the plan is all statements outside the transaction."""
+
+    for first in (True, False):
+        FailsSecond.calls = 0 if first else 1  # fail the second, or the first
+        monkeypatch.setattr(cli, "_connect", lambda options: FailsSecond())
+        monkeypatch.setattr(
+            cli, "_plan", lambda loaded, db: planner.Plan(list(ops), [])
+        )
+        spec = tmp_path / "spec.yaml"
+        spec.write_text("version: 1\nengine: redshift\nprincipals: {}\n")
+        result = CliRunner().invoke(
+            app, ["apply", str(spec), "--dsn", "host=x"], env={"NO_COLOR": "1"}
+        )
+        assert result.exit_code == 1, result.output
+        expected = (
+            "apply failed at statement 2 of 2, only the identity provider "
+            "statements before it were applied"
+            if first
+            else "apply failed at statement 1 of 2, nothing was changed"
+        )
+        assert expected in result.output, result.output
 
 
 def test_plan_as_json(tmp_path, monkeypatch):

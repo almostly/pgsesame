@@ -2175,12 +2175,13 @@ def test_an_identity_center_principal_is_checked_against_the_providers():
 
 def test_a_connection_limit_is_set_once_the_spec_gives_one():
     created = planner.make(_spec(app={"type": "user", "connection_limit": 5}), _state())
-    assert _statements(created)[1:] == ['ALTER ROLE "app" CONNECTION LIMIT 5']
+    # in the CREATE: Redshift can't alter an identity provider's new user before it
+    assert _statements(created) == ['CREATE ROLE "app" LOGIN CONNECTION LIMIT 5']
     # a new role has no limit: nothing to set
     unlimited = planner.make(
         _spec(app={"type": "user", "connection_limit": "unlimited"}), _state()
     )
-    assert [type(op).__name__ for op in unlimited.operations] == ["CreateRole"]
+    assert _statements(unlimited) == ['CREATE ROLE "app" LOGIN']
     capped = Role("app", True, connection_limit=10)
     lifted = planner.make(
         _spec(app={"type": "user", "connection_limit": "unlimited"}), _state(capped)

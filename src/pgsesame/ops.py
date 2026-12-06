@@ -165,6 +165,7 @@ class CreateRole(Operation):
     # where apply finds the password again when it runs a saved change set
     password_env: str | None = None
     password_disabled: bool = False
+    connection_limit: int | None = None  # None: unlimited, as a principal is created
 
     @property
     def alone(self) -> bool:
@@ -183,15 +184,26 @@ class CreateRole(Operation):
         if self.identity == "role":
             return sql.SQL("CREATE ROLE {}").format(name)
         if self.identity == "user":  # Redshift: a user always has a password clause
-            return sql.SQL("CREATE USER {} PASSWORD {}").format(
-                name, password if password is not None else sql.SQL("DISABLE")
+            parts = [
+                sql.SQL("CREATE USER {} PASSWORD {}").format(
+                    name, password if password is not None else sql.SQL("DISABLE")
+                )
+            ]
+        else:
+            parts = [
+                sql.SQL("CREATE ROLE {}").format(name),
+                sql.SQL("LOGIN" if self.login else "NOLOGIN"),
+            ]
+            if password is not None:
+                parts.append(sql.SQL("PASSWORD {}").format(password))
+        # in the CREATE: an identity provider's user can't be altered in the
+        # transaction that creates it
+        if self.connection_limit is not None:
+            parts.append(
+                sql.SQL("CONNECTION LIMIT {}").format(
+                    sql.Literal(self.connection_limit)
+                )
             )
-        parts = [
-            sql.SQL("CREATE ROLE {}").format(name),
-            sql.SQL("LOGIN" if self.login else "NOLOGIN"),
-        ]
-        if password is not None:
-            parts.append(sql.SQL("PASSWORD {}").format(password))
         return sql.SQL(" ").join(parts)
 
     def statement(self) -> sql.Composed:
@@ -265,6 +277,14 @@ class SetConnectionLimit(Operation):
     name: str
     limit: int | None  # None: unlimited
     identity: Identity = "pg"
+
+    @property
+    def alone(self) -> bool:
+        """Return whether this is an identity provider's user on Redshift.
+
+        Redshift alters one (an external user) only outside a transaction block.
+        """
+        return self.identity == "user" and provider_managed(self.name)
 
     def statement(self) -> sql.Composed:
         """Return ALTER ROLE ... CONNECTION LIMIT, or Redshift's ALTER USER."""

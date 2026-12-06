@@ -202,6 +202,37 @@ def test_a_connection_limit_on_postgresql_and_redshift():
         assert stored == op
 
 
+def test_a_limit_is_set_as_a_principal_is_created():
+    from pgsesame.ops import CreateRole
+
+    cases = [
+        (
+            CreateRole(name="app", login=True, connection_limit=5),
+            'CREATE ROLE "app" LOGIN CONNECTION LIMIT 5',
+        ),
+        (
+            CreateRole(
+                name="awsidc:jane@example.com", identity="user", connection_limit=0
+            ),
+            'CREATE USER "awsidc:jane@example.com" PASSWORD DISABLE CONNECTION LIMIT 0',
+        ),
+        (CreateRole(name="bob", identity="user"), 'CREATE USER "bob" PASSWORD DISABLE'),
+    ]
+    for op, expected in cases:
+        assert op.statement().as_string() == expected
+        stored = TypeAdapter(AnyOperation).validate_json(op.model_dump_json())
+        assert stored == op
+
+
+def test_only_an_identity_providers_user_is_altered_alone():
+    users = ["awsidc:jane@example.com", "okta:jane", "IAM:jane", "IAMR:etl", "analyst"]
+    alone = [
+        SetConnectionLimit(name=name, limit=1, identity="user").alone for name in users
+    ]
+    assert alone == [True, True, False, False, False]
+    assert not SetConnectionLimit(name="app", limit=1).alone  # PostgreSQL
+
+
 def test_redshifts_connection_limit_is_read_as_a_number_or_unlimited():
     assert [_connection_limit(v) for v in ("UNLIMITED", "5", " 12 ", 0)] == [
         None,

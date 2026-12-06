@@ -244,6 +244,11 @@ def make(
                     password=password,
                     password_env=p.password_env,
                     password_disabled=p.password == "disabled",
+                    connection_limit=(
+                        None
+                        if p.connection_limit == "unlimited"
+                        else p.connection_limit
+                    ),
                 )
             )
             plan.operations += [
@@ -254,12 +259,6 @@ def make(
                 GrantSystem(role=name, permission=permission)
                 for permission in sorted(set(p.system or ()))
             ]
-            if p.connection_limit not in (None, "unlimited"):  # created unlimited
-                plan.operations.append(
-                    SetConnectionLimit(
-                        name=name, limit=p.connection_limit, identity=identity(name)
-                    )
-                )
             continue
         if role.superuser:
             plan.notes.append(
