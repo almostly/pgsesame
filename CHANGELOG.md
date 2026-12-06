@@ -11,6 +11,8 @@ versioned entries below.
 
 ## Unreleased
 
+## v0.10.1 (2026-12-06)
+
 ### Fixed
 
 - **Principals**: `connection_limit` on an identity provider's user (`awsidc:` and other provider namespaces) failed the whole apply on Redshift, which refuses `ALTER EXTERNAL USER` inside a transaction block. That `ALTER USER` now runs on its own before the transaction, as an identity provider's group role is created. A new principal gets its limit in the `CREATE` statement instead of a separate `ALTER`. `IAM:` and `IAMR:` users stay in the transaction.
