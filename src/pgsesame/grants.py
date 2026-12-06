@@ -14,7 +14,7 @@ import json
 from dataclasses import asdict, dataclass
 
 from pgsesame.planner import PLANNED_TYPES
-from pgsesame.spec import Spec
+from pgsesame.spec import UNQUALIFIED, Spec
 from pgsesame.state import split
 
 COLUMNS = (
@@ -61,7 +61,7 @@ def rows(spec: Spec, only: str | None = None) -> list[GrantRow]:
             for privilege, patterns in grants.items():
                 spelt = "temporary" if privilege == "temp" else privilege
                 for pattern in patterns:
-                    if object_type == "databases":
+                    if object_type in UNQUALIFIED:
                         schema, obj, column = "", pattern, ""
                     elif object_type == "schemas":
                         schema, obj, column = pattern, pattern, ""
@@ -78,7 +78,8 @@ def rows(spec: Spec, only: str | None = None) -> list[GrantRow]:
         out = {
             r
             for r in out
-            if r.object_type in ("tables", "views", "sequences", "columns")
+            if r.object_type
+            in ("tables", "views", "sequences", "columns", "foreign_tables")
             and r.schema == schema
             and r.object in (obj, "*")
         }

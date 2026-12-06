@@ -37,7 +37,11 @@ _ON = {
     "sequences": sql.SQL("SEQUENCE"),
     "columns": sql.SQL("TABLE"),
     "functions": sql.SQL("ROUTINE"),  # a function or a procedure
+    "foreign_tables": sql.SQL("TABLE"),
+    "foreign_servers": sql.SQL("FOREIGN SERVER"),
 }
+# the types whose names are schema-qualified
+_IN_SCHEMA = ("tables", "views", "sequences", "foreign_tables")
 _PRIVILEGE = {
     "alter": sql.SQL("ALTER"),
     "connect": sql.SQL("CONNECT"),
@@ -89,11 +93,7 @@ def _object(object_type: str, name: str) -> sql.Composed:
         return _routine(name)
     if object_type == "columns":  # the table a column grant is ON
         name = parent(name)
-    parts = (
-        split(name)
-        if object_type in ("tables", "views", "sequences", "columns")
-        else [name]
-    )
+    parts = split(name) if object_type in (*_IN_SCHEMA, "columns") else [name]
     return sql.SQL("{} {}").format(_ON[object_type], sql.Identifier(*parts))
 
 
@@ -395,6 +395,8 @@ _OWNED = {
     "tables": sql.SQL("TABLE"),
     "views": sql.SQL("TABLE"),  # ALTER TABLE ... OWNER TO takes a view on both engines
     "sequences": sql.SQL("SEQUENCE"),
+    "foreign_tables": sql.SQL("FOREIGN TABLE"),
+    "foreign_servers": sql.SQL("SERVER"),
 }
 
 
@@ -412,10 +414,10 @@ class AlterOwner(Operation):
     owner_identity: Identity = "pg"
 
     def statement(self) -> sql.Composed:
-        """Return ALTER {DATABASE|SCHEMA|TABLE|SEQUENCE} ... OWNER TO ..."""
+        """Return ALTER {DATABASE|SCHEMA|TABLE|SEQUENCE|...} ... OWNER TO ..."""
         parts = (
             split(self.object_name)
-            if self.object_type in ("tables", "views", "sequences")
+            if self.object_type in _IN_SCHEMA
             else [self.object_name]
         )
         return sql.SQL("ALTER {} {} OWNER TO {}").format(

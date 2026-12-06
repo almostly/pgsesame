@@ -2252,3 +2252,80 @@ def test_import_writes_no_limits_it_could_not_all_read():
     written, notes = importer.build(state, "redshift")
     assert "connection_limit" not in written["principals"]["analyst"]
     assert any("connection limits weren't written" in n for n in notes)
+
+
+def test_foreign_data_is_postgresqls():
+    loaded = _spec(
+        analyst={
+            "type": "role",
+            "privileges": {
+                "foreign_tables": {"select": ["lake.*"]},
+                "foreign_servers": {"usage": ["lake_server"]},
+            },
+        }
+    )
+    current = _state(
+        Role("analyst", False),
+        objects={
+            "schemas": {"lake"},
+            "foreign_tables": {"lake.orders"},
+            "foreign_servers": {"lake_server"},
+        },
+    )
+    assert _statements(planner.make(loaded, current)) == [
+        'GRANT USAGE ON FOREIGN SERVER "lake_server" TO "analyst"',
+        'GRANT SELECT ON TABLE "lake"."orders" TO "analyst"',
+    ]
+    for engine in ("redshift", "dsql"):
+        with pytest.raises(spec.SpecError, match="foreign data is PostgreSQL's"):
+            _spec(
+                engine,
+                analyst={
+                    "type": "role",
+                    "privileges": {"foreign_tables": {"select": ["lake.*"]}},
+                },
+            )
+
+
+def test_a_foreign_table_the_data_api_reaches_is_warned_about():
+    state = _exposure_state(
+        USAGE, Privilege("anon", "foreign_tables", "public.orders", "select")
+    )
+    state.objects["foreign_tables"] = {"public.orders"}
+    assert (
+        "public.orders: a foreign table, and anon (SELECT) can reach it: every row "
+        "its server returns is open to them"
+    ) in planner.make(NO_SPEC, state).warnings
+
+
+def test_a_database_and_a_foreign_server_of_one_name_are_scoped_apart():
+    loaded = _spec(
+        anon={"type": "builtin", "privileges": {"databases": {"connect": ["lake"]}}}
+    )
+    current = _state(
+        Role("anon", False),
+        objects={"databases": {"lake"}, "foreign_servers": {"lake"}},
+        privileges={
+            Privilege("anon", "databases", "lake", "connect"),
+            Privilege("anon", "foreign_servers", "lake", "usage"),
+        },
+    )
+    # the server's USAGE is outside the built-in role's scope: left alone
+    assert planner.make(loaded, current).operations == []
+
+
+def test_foreign_data_names_and_privileges():
+    with pytest.raises(spec.SpecError, match="named without a schema"):
+        _spec(
+            etl={
+                "type": "user",
+                "privileges": {"foreign_servers": {"usage": ["lake.*"]}},
+            }
+        )
+    # MAINTAIN, PostgreSQL 17's, is a foreign table's too
+    _spec(
+        analyst={
+            "type": "role",
+            "privileges": {"foreign_tables": {"maintain": ["s.t"]}},
+        }
+    )

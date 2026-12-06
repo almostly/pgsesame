@@ -33,14 +33,34 @@ from pgsesame.state import qualify, schema_of, split
 # dsql: Amazon Aurora DSQL, PostgreSQL 16 for roles and grants, with less of it
 Engine = Literal["postgres", "redshift", "dsql"]
 ObjectType = Literal[
-    "databases", "schemas", "tables", "views", "sequences", "functions", "columns"
+    "databases",
+    "schemas",
+    "tables",
+    "views",
+    "sequences",
+    "functions",
+    "columns",
+    "foreign_tables",
+    "foreign_servers",
 ]
 OBJECT_TYPES: tuple[str, ...] = get_args(ObjectType)
+# the types named without a schema
+UNQUALIFIED = ("databases", "foreign_servers")
+# PostgreSQL's foreign data: on no other engine
+FOREIGN_TYPES = ("foreign_tables", "foreign_servers")
 # the types a default privilege can cover (a column is never created on its own)
 DEFAULT_TYPES = ("databases", "schemas", "tables", "views", "sequences", "functions")
 # what ALTER ... OWNER TO is planned for, per engine
 OWNABLE = {
-    "postgres": ("databases", "schemas", "tables", "views", "sequences"),
+    "postgres": (
+        "databases",
+        "schemas",
+        "tables",
+        "views",
+        "sequences",
+        "foreign_tables",
+        "foreign_servers",
+    ),
     # ALTER ... OWNER on Aurora DSQL needs SET ROLE on the new owner and its
     # CREATE on the schema: not planned
     "dsql": (),
@@ -120,10 +140,21 @@ _COMMON = {
 }
 PRIVILEGES: dict[str, dict[str, set[str]]] = {
     # MAINTAIN (VACUUM, ANALYZE, REFRESH ...) exists from PostgreSQL 17 on
-    "postgres": {**_COMMON, "tables": _COMMON["tables"] | {"trigger", "maintain"}},
+    "postgres": {
+        **_COMMON,
+        "tables": _COMMON["tables"] | {"trigger", "maintain"},
+        # a foreign table takes a table's privileges; its wrapper decides which work
+        "foreign_tables": _COMMON["tables"] | {"trigger", "maintain"},
+        "foreign_servers": {"usage"},
+    },
     # Aurora DSQL: no database privileges (GRANT ... ON DATABASE is unsupported)
     # and no MAINTAIN
-    "dsql": {**_COMMON, "databases": set(), "tables": _COMMON["tables"] | {"trigger"}},
+    "dsql": {
+        **_COMMON,
+        "databases": set(),
+        "tables": _COMMON["tables"] | {"trigger"},
+        **dict.fromkeys(FOREIGN_TYPES, set()),
+    },
     "redshift": {
         **_COMMON,
         # Redshift has no CONNECT: GRANT CONNECT ON DATABASE is a syntax error
@@ -132,6 +163,7 @@ PRIVILEGES: dict[str, dict[str, set[str]]] = {
         "tables": _COMMON["tables"] | {"alter", "drop"},
         "views": _COMMON["views"] | {"alter", "drop"},
         "columns": {"select", "update"},
+        **dict.fromkeys(FOREIGN_TYPES, set()),
     },
 }
 
@@ -528,10 +560,15 @@ def _check(spec: Spec) -> list[str]:
             for pattern in patterns:
                 # a function's argument types may be schema-qualified
                 parts = split(pattern.split("(", 1)[0])
-                if kind not in ("databases", "schemas", "functions") and (
+                if kind not in (*UNQUALIFIED, "schemas", "functions") and (
                     qualify(*parts) != pattern
                 ):
                     problems.append(f"{where}: {pattern}: {_written(pattern)}")
+                elif kind in UNQUALIFIED and pattern.endswith(".*"):
+                    problems.append(
+                        f"{where}: {pattern}: {kind.replace('_', ' ')} are named "
+                        "without a schema"
+                    )
                 elif kind == "functions" and len(parts) != 2:
                     problems.append(
                         f"{where}: {pattern}: a function is schema.name, "
@@ -577,6 +614,12 @@ def _check(spec: Spec) -> list[str]:
                 f"{where}.privileges.functions: pgsesame doesn't plan grants on "
                 "Redshift functions yet; grant EXECUTE by hand and leave it out of "
                 "the spec (default_privileges on functions are planned)"
+            )
+        foreign = sorted({*p.privileges, *p.owns} & set(FOREIGN_TYPES))
+        if foreign and spec.engine != "postgres":
+            problems.append(
+                f"{where}: {', '.join(foreign)}: foreign data is PostgreSQL's; "
+                f"{spec.engine} has none"
             )
         for kind, grants in p.privileges.items():
             allowed = PRIVILEGES[spec.engine][kind]
@@ -872,7 +915,7 @@ def _check_manage(spec: Spec) -> list[str]:
         return problems
     for name, p in spec.principals.items():
         for kind, grants in p.privileges.items():
-            if kind == "databases":
+            if kind in UNQUALIFIED:
                 continue
             for patterns in grants.values():
                 for pattern in patterns:
@@ -883,7 +926,7 @@ def _check_manage(spec: Spec) -> list[str]:
                             f"manage.schemas ({', '.join(sorted(schemas))})"
                         )
         for kind, patterns in p.owns.items():
-            if kind == "databases":
+            if kind in UNQUALIFIED:
                 continue
             for pattern in patterns:
                 schema = pattern if kind == "schemas" else schema_of(pattern)

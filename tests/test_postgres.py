@@ -1033,6 +1033,69 @@ def test_connection_limits(dsn, tmp_path):
     assert _sesame("plan", str(imported), "--dsn", dsn)[0] == 0
 
 
+FOREIGN = f"""
+version: 1
+engine: postgres
+principals:
+  {P}analyst:
+    type: role
+    privileges:
+      schemas: {{usage: [lake]}}
+      foreign_tables: {{select: [lake.*]}}
+  {P}etl:
+    type: user
+    password: disabled
+    owns:
+      foreign_tables: [lake.orders]
+    privileges:
+      foreign_servers: {{usage: [lake_server]}}
+"""
+
+
+def test_foreign_tables_and_servers(dsn, tmp_path):
+    _needs_superuser(dsn)
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        # a wrapper with no handler: enough to create, grant and own, not to query
+        conn.execute(
+            """
+            CREATE FOREIGN DATA WRAPPER sesame_test_fdw;
+            CREATE SERVER lake_server FOREIGN DATA WRAPPER sesame_test_fdw;
+            CREATE SCHEMA lake;
+            CREATE FOREIGN TABLE lake.orders (id int) SERVER lake_server;
+            CREATE FOREIGN TABLE lake.customers (id int) SERVER lake_server;
+            """
+        )
+    spec = _spec(tmp_path, FOREIGN)
+    code, out = _sesame("plan", spec, "--dsn", dsn)
+    assert code == 2, out
+    assert f'GRANT SELECT ON TABLE "lake"."customers" TO "{P}analyst"' in out, out
+    assert f'GRANT USAGE ON FOREIGN SERVER "lake_server" TO "{P}etl"' in out, out
+    assert f'ALTER FOREIGN TABLE "lake"."orders" OWNER TO "{P}etl"' in out, out
+    assert _sesame("apply", spec, "--dsn", dsn, "--allow-owner")[0] == 0
+    assert _sesame("plan", spec, "--dsn", dsn)[0] == 0
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        conn.execute(f"GRANT INSERT ON lake.customers TO {P}analyst")  # drift
+    code, out = _sesame("plan", spec, "--dsn", dsn)
+    assert f'REVOKE INSERT ON TABLE "lake"."customers" FROM "{P}analyst"' in out, out
+    assert _sesame("apply", spec, "--dsn", dsn, "--allow-revoke")[0] == 0
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute(
+            "SELECT has_table_privilege(%s, 'lake.customers', 'SELECT'), "
+            "has_table_privilege(%s, 'lake.customers', 'INSERT'), "
+            "has_server_privilege(%s, 'lake_server', 'USAGE'), "
+            "(SELECT relowner::regrole::text FROM pg_class "
+            "WHERE oid = 'lake.orders'::regclass)",
+            (f"{P}analyst", f"{P}analyst", f"{P}etl"),
+        ).fetchone() == (True, False, True, f"{P}etl")
+
+    # import writes them, so its spec plans nothing
+    imported = tmp_path / "imported.yaml"
+    assert _sesame("import", "--dsn", dsn, "--prefix", P, "-o", str(imported))[0] == 0
+    text = imported.read_text()
+    assert "foreign_tables:" in text and "foreign_servers:" in text, text
+    assert _sesame("plan", str(imported), "--dsn", dsn)[0] == 0
+
+
 def test_an_admin_sets_only_the_attributes_it_holds(dsn, tmp_path):
     with psycopg.connect(dsn) as conn:
         if conn.info.server_version < 160000:

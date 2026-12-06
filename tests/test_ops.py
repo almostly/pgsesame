@@ -209,3 +209,38 @@ def test_redshifts_connection_limit_is_read_as_a_number_or_unlimited():
         12,
         0,
     ]
+
+
+def test_foreign_tables_and_servers():
+    cases = [
+        (
+            Grant(
+                grantee="r",
+                object_type="foreign_tables",
+                object_name="lake.orders",
+                privilege="select",
+            ),
+            'GRANT SELECT ON TABLE "lake"."orders" TO "r"',
+        ),
+        (
+            Grant(
+                grantee="etl",
+                object_type="foreign_servers",
+                object_name="aurora_analytics_server",
+                privilege="usage",
+            ),
+            'GRANT USAGE ON FOREIGN SERVER "aurora_analytics_server" TO "etl"',
+        ),
+        (
+            AlterOwner(
+                object_type="foreign_tables", object_name="lake.orders", owner="etl"
+            ),
+            'ALTER FOREIGN TABLE "lake"."orders" OWNER TO "etl"',
+        ),
+        (
+            AlterOwner(object_type="foreign_servers", object_name="lake", owner="etl"),
+            'ALTER SERVER "lake" OWNER TO "etl"',
+        ),
+    ]
+    for op, expected in cases:
+        assert op.statement().as_string() == expected

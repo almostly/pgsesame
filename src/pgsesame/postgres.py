@@ -39,14 +39,18 @@ SCHEMAS = f"""
 select n.nspname from pg_namespace n where {_USER_SCHEMA}
 """
 
-RELATIONS = f"""
-select {_RELATION},
-       case c.relkind when 'S' then 'sequences'
+# a relation's object type, from pg_class.relkind
+_KIND = """case c.relkind when 'S' then 'sequences'
                       when 'v' then 'views' when 'm' then 'views'
-                      else 'tables' end
+                      when 'f' then 'foreign_tables'
+                      else 'tables' end"""
+_RELKINDS = "c.relkind in ('r', 'p', 'v', 'm', 'S', 'f')"
+
+RELATIONS = f"""
+select {_RELATION}, {_KIND}
 from pg_class c
 join pg_namespace n on n.oid = c.relnamespace
-where c.relkind in ('r', 'p', 'v', 'm', 'S') and {_USER_SCHEMA}
+where {_RELKINDS} and {_USER_SCHEMA}
 """
 
 DATABASE_PRIVILEGES = """
@@ -72,17 +76,13 @@ where {_USER_SCHEMA} and a.grantee = 0
 """
 
 RELATION_PRIVILEGES = f"""
-select coalesce(g.rolname, 'public'),
-       case c.relkind when 'S' then 'sequences'
-                      when 'v' then 'views' when 'm' then 'views'
-                      else 'tables' end,
-       {_RELATION},
+select coalesce(g.rolname, 'public'), {_KIND}, {_RELATION},
        lower(a.privilege_type), a.is_grantable
 from pg_class c
 join pg_namespace n on n.oid = c.relnamespace,
      aclexplode(c.relacl) a
 left join pg_roles g on g.oid = a.grantee
-where c.relkind in ('r', 'p', 'v', 'm', 'S') and {_USER_SCHEMA}
+where {_RELKINDS} and {_USER_SCHEMA}
   and a.grantee <> c.relowner
 """
 
@@ -156,13 +156,25 @@ select 'schemas', n.nspname, r.rolname
 from pg_namespace n join pg_roles r on r.oid = n.nspowner
 where {_USER_SCHEMA}
 union all
-select case c.relkind when 'S' then 'sequences'
-                      when 'v' then 'views' when 'm' then 'views' else 'tables' end,
-       {_RELATION}, r.rolname
+select {_KIND}, {_RELATION}, r.rolname
 from pg_class c
 join pg_namespace n on n.oid = c.relnamespace
 join pg_roles r on r.oid = c.relowner
-where c.relkind in ('r', 'p', 'v', 'm', 'S') and {_USER_SCHEMA}
+where {_RELKINDS} and {_USER_SCHEMA}
+"""
+
+# foreign servers: what USAGE is granted on (an owner's own is implied)
+FOREIGN_SERVERS = """
+select s.srvname, r.rolname
+from pg_foreign_server s join pg_roles r on r.oid = s.srvowner
+"""
+
+FOREIGN_SERVER_PRIVILEGES = """
+select coalesce(g.rolname, 'public'), s.srvname, lower(a.privilege_type),
+       a.is_grantable
+from pg_foreign_server s, aclexplode(s.srvacl) a
+left join pg_roles g on g.oid = a.grantee
+where a.grantee <> s.srvowner
 """
 
 # default privileges: a global entry (no schema) holds the whole default ACL, the
@@ -374,6 +386,12 @@ def read(db: Connection, columns: bool = True, full: bool = True) -> State:
             held(Privilege(grantee, "functions", name, privilege), grantable)
         for kind, name, owner in db.rows(FUNCTION_OWNERS):
             state.owners[(kind, name)] = owner
+        state.objects["foreign_servers"] = set()
+        for name, owner in db.rows(FOREIGN_SERVERS):
+            state.objects["foreign_servers"].add(name)
+            state.owners[("foreign_servers", name)] = owner
+        for grantee, name, privilege, grantable in db.rows(FOREIGN_SERVER_PRIVILEGES):
+            held(Privilege(grantee, "foreign_servers", name, privilege), grantable)
     for owner, schema, kind, grantee, privilege in db.rows(DEFAULT_PRIVILEGES):
         state.default_privileges.add(
             DefaultGrant(owner, schema, kind, grantee, privilege)

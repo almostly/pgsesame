@@ -65,6 +65,10 @@ the plan as a comment, and the apply job runs after merge.
 - Keep each name's case as the database has it. On Redshift, the spec refuses
   upper-case names, except for IAM and Identity Center users (`IAM:`, `IAMR:`,
   `awsidc:`).
+- On PostgreSQL, grant foreign tables under `foreign_tables` and foreign servers
+  under `foreign_servers` (`USAGE`). Aurora's lake tables are foreign tables on
+  `aurora_analytics_server`. pg_lake's roles (`lake_read`, `lake_write`,
+  `lake_read_write`) are `type: builtin`, joined with `member_of`.
 - A user's `connection_limit` (a number or `unlimited`) is managed only once the
   spec gives it. Without the key, a limit set by hand stays. On Redshift only
   users have one.
