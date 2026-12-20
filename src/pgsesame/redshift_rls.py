@@ -38,6 +38,10 @@ from pgsesame.spec import Spec
 from pgsesame.state import RsRlsAttachment, RsRlsPolicy, State, qualify
 
 DEFAULT_ALIAS = "rls_table"
+NO_VIEWS = (
+    "rls: this database has no RLS views (svv_rls_policy); on oblako's "
+    "redshift-local, use an image with row-level security"
+)
 POLICIES = "select polname, polalias, polatts, polqual from svv_rls_policy"
 ATTACHED = (
     "select relschema, relname, polname, grantee, granteekind "
@@ -92,29 +96,44 @@ def read(db: Connection, state: State) -> None:
     Without superuser or ``sys:secadmin`` Redshift shows no attachments, which
     would read as "nothing is attached", so that is checked first.
     """
-    if not read_policies(db, state):
+    visible = read_policies(db, state)
+    if visible is None:
+        raise RlsError(NO_VIEWS)
+    if not visible:
         raise RlsError(
             "rls: this user can't see RLS policies' attachments (Redshift shows "
             "them to superusers and the sys:secadmin role only), so it can't plan them"
         )
 
 
-def read_policies(db: Connection, state: State) -> bool:
+def read_policies(db: Connection, state: State) -> bool | None:
     """Add every RLS policy, attachment and table to ``state`` (for sesame import).
 
     Return whether this user can see them: without superuser or sys:secadmin
     Redshift shows no attachments, which must not read as "nothing is attached".
+    None if the database has no RLS views (oblako's redshift-local before RLS).
     """
-    rows = redshift.fetch(
-        db,
-        {
-            "can_manage": CAN_MANAGE,
-            "policies": POLICIES,
-            "attached": ATTACHED,
-            "relations": RELATIONS,
-        },
-    )
+    try:
+        rows = redshift.fetch(
+            db,
+            {
+                "can_manage": CAN_MANAGE,
+                "policies": POLICIES,
+                "attached": ATTACHED,
+                "relations": RELATIONS,
+            },
+        )
+    except Exception as e:
+        if _no_views(e):
+            return None
+        raise
     return _store(rows, state)
+
+
+def _no_views(e: Exception) -> bool:
+    """Return whether ``e`` says an RLS view doesn't exist, over either connection."""
+    text = str(e)
+    return "svv_rls_" in text and "does not exist" in text
 
 
 def _store(rows: dict[str, list[tuple[Any, ...]]], state: State) -> bool:

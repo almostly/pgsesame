@@ -1,6 +1,11 @@
 """Reading Redshift's RLS catalog as Redshift Serverless returned it (2026-12-20)."""
 
+from typing import cast
+
+import pytest
+
 from pgsesame import redshift_rls
+from pgsesame.db import Connection
 from pgsesame.state import RsRlsAttachment, State
 
 
@@ -45,3 +50,20 @@ def test_public_is_listed_as_public_public():
             policy="p", table="s.t", grantee="public", grantee_type="public"
         )
     }
+
+
+class _NoViews:
+    """A connection to a Redshift without the RLS views."""
+
+    def rows(self, query, params=()):
+        """Fail as PostgreSQL does on a missing relation."""
+        if "svv_rls_" in query:
+            raise RuntimeError('relation "svv_rls_policy" does not exist')
+        return [(True,)]
+
+
+def test_a_database_without_the_rls_views_reads_as_none():
+    db = cast(Connection, _NoViews())
+    assert redshift_rls.read_policies(db, State()) is None
+    with pytest.raises(redshift_rls.RlsError, match="no RLS views"):
+        redshift_rls.read(db, State())

@@ -1071,6 +1071,10 @@ def import_spec(
     rls_visible = (
         redshift_rls.read_policies(db, state) if engine == "redshift" else None
     )
+    if engine == "redshift" and rls_visible is None:
+        err.print(
+            f"[muted]note: {escape(redshift_rls.NO_VIEWS)}; none imported[/muted]"
+        )
     spec_data, notes = importer.build(
         state, engine, schema, prefix, me, visible, set(external), rls_visible
     )
