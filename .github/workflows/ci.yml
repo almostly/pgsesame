@@ -71,7 +71,8 @@ jobs:
     env:
       # pinned by digest: :16 moves with every oblako image change. To update,
       # docker buildx imagetools inspect public.ecr.aws/oblako/redshift-local:16
-      # (oblako 73f9d17: pg_user_info and svv_user_info, superusers only;
+      # (oblako e087c71: row-level security, svv_rls_*; 73f9d17: pg_user_info
+      # and svv_user_info, superusers only;
       # 6de2347: ALTER USER can't leave a superuser without a password;
       # 0.5.0: CREATEUSER with PASSWORD DISABLE refused, CREATE USER,
       # ALTER USER, DROP USER and CREATE ROLE system permissions; 0.4.1: ALTER
@@ -82,7 +83,7 @@ jobs:
       # PUBLIC, Data API sessions and its 40-statement batches, names to 127
       # bytes, CONNECT refused, names folded to lower case, ALTER/DROP
       # privileges, sys:* roles)
-      IMAGE: public.ecr.aws/oblako/redshift-local:16@sha256:d04ea4b633a09fbbe2ed34bb114f3d5929981c36518c4b7773ee14962aa6d73a
+      IMAGE: public.ecr.aws/oblako/redshift-local:16@sha256:d9481b7c5b001ccd95c5d67ee5ca4eab206551a8f9d397795040a5acc0bd4a34
       PGSESAME_TEST_REDSHIFT_DSN: host=localhost port=5439 user=oblako password=oblako dbname=oblako sslmode=require
       # anonymous pulls share 500 GB a month and have run out ("Data limit
       # exceeded"); signed in, the account's 5 TB. A fork's pull request gets no
@@ -127,7 +128,7 @@ jobs:
           echo "redshift-local did not come up"; docker logs redshift 2>&1 | tail -50; exit 1
 
       - name: Redshift tests
-        run: uv run pytest -q tests/test_redshift.py tests/test_masking.py
+        run: uv run pytest -q tests/test_redshift.py tests/test_masking.py tests/test_redshift_rls.py
 
   action:
     name: the GitHub Action (uses ./)
