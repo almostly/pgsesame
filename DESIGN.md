@@ -399,6 +399,53 @@ statements and the two SVV views, stored in pg_oblako), which is enough for
 plan, apply and an empty re-plan; then the effect on queries, so a test can
 also check what each role reads.
 
+## Row-level security on Redshift
+
+Redshift's RLS isn't PostgreSQL's: a policy is a database object of its own
+(the columns its predicate reads, an optional alias, the predicate), attached to
+tables per user, role or PUBLIC, and each table says whether RLS is on and how
+the policies reaching one user combine (AND by default, or OR). A user no policy
+reaches sees no rows. So it has its own section, `rls`, shaped as Redshift is:
+
+```yaml
+rls:
+  policies:
+    sports:
+      columns: {catgroup: varchar(10)}   # WITH (...)
+      alias: c                           # optional, AS c
+      using: "c.catgroup = 'Sports'"
+  tables:
+    public.category:
+      conjunction: and                   # or
+      attach:
+        sports: [analyst, public]        # users, roles, or public
+```
+
+Managed: the policies the spec declares, every attachment on the tables it lists
+(one it doesn't list is detached, `--allow-revoke`), and those tables' setting.
+Other policies are noted and left alone; other tables aren't read. A table the
+spec lists has RLS on unless it says `enabled: false`; turning it off shows every
+row to everyone who can read the table, so it takes `--allow-drop`, as
+DISABLE ROW LEVEL SECURITY does on PostgreSQL. `row_level_security` stays
+PostgreSQL's: each section is refused on the other engine, with a pointer.
+
+Reading: `svv_rls_policy` (policies), `svv_rls_attached_policy` (attachments)
+and `svv_rls_relation` (each table's setting). Redshift shows attachments to
+superusers and `sys:secadmin` only, so, as for masking, that is checked first.
+Redshift may store a predicate in its own form (`"t"."a" IS NOT NULL`), so each
+declared policy is created under a probe name in a rolled-back transaction and
+read back, and that is what's compared. ALTER RLS POLICY changes only the
+predicate: a policy whose columns or alias change is detached everywhere,
+dropped, created and attached again (`--allow-drop`).
+
+In order: detach, drop, create, alter, attach, then set each table's RLS, so a
+table switched on already has its policies. `sesame import` writes the section
+as the database has it. Lookup tables (`GRANT SELECT ... TO RLS POLICY`) and
+RLS on views aren't managed yet.
+
+Tested against oblako's redshift-local, whose RLS follows Redshift's
+documentation; not yet against Redshift Serverless.
+
 ### Column privileges (0.2, both engines)
 
 `select: ["crm.customers(id, name)"]` grants on columns, for both PostgreSQL and
@@ -519,4 +566,5 @@ Done in 0.2.1 (2026-10-07), adoption:
 
 0.4:
 
-- Redshift's row-level security policies (PostgreSQL's are done in 0.2).
+- Done: Redshift's row-level security policies (PostgreSQL's are done in 0.2):
+  the `rls` section, see "Row-level security on Redshift".

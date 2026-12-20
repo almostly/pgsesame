@@ -153,6 +153,26 @@ class Attachment:
     priority: int
 
 
+@dataclass(frozen=True, order=True)
+class RsRlsPolicy:
+    """A Redshift RLS policy, its columns and predicate in Redshift's own form."""
+
+    name: str
+    alias: str | None
+    columns: tuple[tuple[str, str], ...]  # (name, type), in order
+    predicate: str
+
+
+@dataclass(frozen=True, order=True)
+class RsRlsAttachment:
+    """A Redshift RLS policy attached to a table, for one user, role or PUBLIC."""
+
+    policy: str
+    table: str  # schema.table
+    grantee: str  # "public" for PUBLIC
+    grantee_type: str  # user, role, public
+
+
 @dataclass
 class State:
     """What the database grants (read) or should grant (from the spec)."""
@@ -190,6 +210,11 @@ class State:
     mask_policies: dict[str, MaskPolicy] = field(default_factory=dict)
     attachments: set[Attachment] = field(default_factory=set)
     column_types: dict[str, str] = field(default_factory=dict)
+    # Redshift row-level security: policies, attachments, and per table whether
+    # it is on and how its policies combine (and, or)
+    rs_rls_policies: dict[str, RsRlsPolicy] = field(default_factory=dict)
+    rs_rls_attachments: set[RsRlsAttachment] = field(default_factory=set)
+    rs_rls_tables: dict[str, tuple[bool, str]] = field(default_factory=dict)
     # users the spec gives a password_env, signed in as with it: None when not
     # tried (over the Data API there's no connection to sign in on), else the
     # ones refused (the password was disabled or changed by hand)

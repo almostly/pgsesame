@@ -17,7 +17,16 @@ from psycopg.conninfo import make_conninfo
 from pydantic import SecretStr
 from typer import rich_utils
 
-from pgsesame import __version__, masking, planner, postgres, redshift, spec, targets
+from pgsesame import (
+    __version__,
+    masking,
+    planner,
+    postgres,
+    redshift,
+    redshift_rls,
+    spec,
+    targets,
+)
 from pgsesame.changeset import ChangeSet, ChangeSetError, is_changeset, same_operations
 from pgsesame.console import SYMBOL, console, err, header, operation
 from pgsesame.db import (
@@ -157,8 +166,12 @@ def _plan(loaded: spec.Spec, db: Connection, as_json: bool = False) -> planner.P
         if loaded.masking is not None:
             masking.read(db, loaded, current)
             masks = masking.normalize(db, loaded, current)
-        return planner.make(loaded, current, normalized, masks)
-    except masking.MaskingError as e:
+        rls = None
+        if loaded.rls is not None:
+            redshift_rls.read(db, current)
+            rls = redshift_rls.normalize(db, loaded)
+        return planner.make(loaded, current, normalized, masks, rls)
+    except (masking.MaskingError, redshift_rls.RlsError) as e:
         _problems([str(e)], as_json)
     except planner.PlanError as e:
         _problems(e.problems, as_json)
@@ -1055,8 +1068,11 @@ def import_spec(
             f"{escape(', '.join(unknown))} on this cluster"
         )
         raise typer.Exit(1)
+    rls_visible = (
+        redshift_rls.read_policies(db, state) if engine == "redshift" else None
+    )
     spec_data, notes = importer.build(
-        state, engine, schema, prefix, me, visible, set(external)
+        state, engine, schema, prefix, me, visible, set(external), rls_visible
     )
     text = importer.dump(spec_data, _where(options, db))
     try:

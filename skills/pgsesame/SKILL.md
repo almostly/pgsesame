@@ -1,6 +1,6 @@
 ---
 name: pgsesame
-description: Manage PostgreSQL, Supabase, Aurora DSQL and Amazon Redshift permissions as code with pgsesame (the sesame CLI). Use when asked to grant or revoke access, add a role or user, set up row-level security (PostgreSQL and Supabase) or Redshift masking, audit who can read what, or bring an existing database's grants under a YAML spec.
+description: Manage PostgreSQL, Supabase, Aurora DSQL and Amazon Redshift permissions as code with pgsesame (the sesame CLI). Use when asked to grant or revoke access, add a role or user, set up row-level security (PostgreSQL, Supabase and Redshift) or Redshift masking, audit who can read what, or bring an existing database's grants under a YAML spec.
 ---
 
 # pgsesame
@@ -57,8 +57,10 @@ the plan as a comment, and the apply job runs after merge.
   let the user decide.
 - Never apply a spec directly, and never apply against production unless the
   user named that target in this request.
-- Row-level security is for PostgreSQL and Supabase. The spec refuses it on
-  Redshift and Aurora DSQL.
+- Row-level security: PostgreSQL and Supabase use `row_level_security`;
+  Redshift uses `rls` (policies with `columns`, `alias` and `using`, and per
+  table `enabled`, `conjunction` and `attach: {policy: [grantees]}`). Aurora
+  DSQL has none.
 - Policy expressions (`using`, `with_check`) are SQL that plan runs as a probe.
   They may not contain `;`.
 - Do not print passwords or DSNs. Use a saved target (`--target`, see

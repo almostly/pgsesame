@@ -253,6 +253,67 @@ def test_masking_is_redshifts():
     ]
 
 
+def test_redshift_rls_parses():
+    loaded = _parse(
+        engine="redshift",
+        principals={"analyst": {"type": "role"}},
+        rls={
+            "policies": {
+                "sports": {
+                    "columns": {"catgroup": "varchar(10)"},
+                    "alias": "c",
+                    "using": "c.catgroup = 'Sports'",
+                }
+            },
+            "tables": {
+                "s.category": {
+                    "conjunction": "or",
+                    "attach": {"sports": ["analyst", "public"]},
+                }
+            },
+        },
+    )
+    assert loaded.rls is not None
+    table = loaded.rls.tables["s.category"]
+    assert (table.enabled, table.conjunction) == (True, "or")
+    assert table.attach == {"sports": ["analyst", "public"]}
+
+
+def test_redshift_rls_problems():
+    problems = _problems(
+        engine="redshift",
+        principals={"analysts": {"type": "group"}},
+        rls={
+            "policies": {
+                "p": {"alias": "t", "using": "true; drop table x"},
+            },
+            "tables": {
+                "s.t": {"attach": {"p": ["analysts", "nobody"], "missing": []}},
+            },
+        },
+    )
+    assert problems == [
+        "rls.policies.p.using: an expression can't contain ';'",
+        "rls.policies.p.alias: Redshift takes an alias only after the columns "
+        "(WITH (...) AS alias)",
+        "rls.tables.s.t.attach.p: analysts is a group; Redshift attaches RLS "
+        "policies to users and roles only",
+        "rls.tables.s.t.attach.p: nobody is not declared",
+        "rls.tables.s.t.attach.missing: not a declared policy",
+        "rls.tables.s.t.attach.missing: attached to no one",
+    ]
+
+
+def test_redshift_rls_and_postgres_rls_each_on_their_engine():
+    assert _problems(rls={"policies": {}, "tables": {}}) == [
+        "rls: Redshift's row-level security; on PostgreSQL use row_level_security"
+    ]
+    assert _problems(engine="redshift", row_level_security={"s.t": {}}) == [
+        "row_level_security: PostgreSQL's; Redshift's RLS policies go in rls "
+        "(policies, and the tables they're attached to)"
+    ]
+
+
 def test_a_masking_type_is_a_type_not_sql():
     problems = _problems(
         engine="redshift",
