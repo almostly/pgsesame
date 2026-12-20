@@ -169,6 +169,20 @@ def test_plan_apply_then_nothing_to_do(db, tmp_path):
     ).fetchone() == (0,)
 
 
+def test_a_table_on_only_for_datashares_is_switched_on(db, tmp_path):
+    # svv_rls_relation lists it, with is_rls_on 'f', which is not "on"
+    db.execute("ALTER TABLE sesame_rls.category ROW LEVEL SECURITY ON FOR DATASHARES")
+    code, out = _sesame("plan", _spec(tmp_path))
+    assert code == 2, out
+    assert (
+        'ALTER TABLE "sesame_rls"."category" ROW LEVEL SECURITY ON CONJUNCTION TYPE AND'
+        in out
+    )
+    assert _sesame("apply", _spec(tmp_path))[0] == 0
+    assert _alice_reads() == []
+    assert _sesame("plan", _spec(tmp_path))[0] == 0
+
+
 def test_a_predicate_change_is_an_alter_and_or_a_change(db, tmp_path):
     assert _sesame("apply", _spec(tmp_path))[0] == 0
     db.execute("GRANT ROLE sesame_rls_analyst TO sesame_rls_alice")

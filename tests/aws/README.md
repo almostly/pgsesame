@@ -90,6 +90,28 @@ extension (`WORKGROUP` with `ACCOUNT_ID`), used the user pgsesame had made (same
 `IAM:admin`, the admin's own IAM user, was a superuser, so import skipped it.
 Then the role and the stack were deleted.
 
+2026-12-20 (us-east-1), row-level security: all 6 tests in `test_redshift_rls.py`
+passed, and oblako's own RLS tests (run with `OBLAKO_TEST_RS_HOST` and the
+admin's credentials) passed but for what Redshift returns differently, since
+matched in redshift-local. Found by hand as the namespace admin:
+
+- A superuser reads past RLS.
+- `polqual` is rewritten (`"rls_table"."g" = CAST('a' AS TEXT)`), and a policy
+  without `AS` has the alias `rls_table`.
+- PUBLIC is `grantee` `public`, `granteekind` `public`.
+- `svv_rls_relation.is_rls_on` and `is_rls_datashare_on` are `char(1)`, `t` or
+  `f`; the conjunction is `varchar(3)`, `and` or `or`, unpadded. A table with RLS
+  off but on for datashares is listed with `is_rls_on` `f`: pgsesame read that as
+  on, now fixed.
+- A table's first plain `ON` sets the datashare setting too; after that `ON`
+  without `CONJUNCTION TYPE` keeps the conjunction, and the two are set apart.
+- An integer predicate is cast to boolean; any other type is refused ("argument
+  of POLICY must be type boolean"). Dropping a column an attached policy reads is
+  refused (2BP01). `DROP ROLE` has no `IF EXISTS`.
+
+The endpoint accepted a first connection about 2 minutes after the stack was
+up, then refused some for a few minutes more. Then `sam delete`.
+
 ## Aurora PostgreSQL, express configuration
 
 A cluster made with express configuration needs no VPC or template: it is

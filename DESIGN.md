@@ -432,19 +432,23 @@ PostgreSQL's: each section is refused on the other engine, with a pointer.
 Reading: `svv_rls_policy` (policies), `svv_rls_attached_policy` (attachments)
 and `svv_rls_relation` (each table's setting). Redshift shows attachments to
 superusers and `sys:secadmin` only, so, as for masking, that is checked first.
-Redshift may store a predicate in its own form (`"t"."a" IS NOT NULL`), so each
+Redshift stores a predicate in its own form (`g = 'a'` becomes `"rls_table"."g" =
+CAST('a' AS TEXT)`), so each
 declared policy is created under a probe name in a rolled-back transaction and
 read back, and that is what's compared. ALTER RLS POLICY changes only the
 predicate: a policy whose columns or alias change is detached everywhere,
-dropped, created and attached again (`--allow-drop`).
+dropped, created and attached again (`--allow-drop`). A policy created without
+`AS` has the alias `rls_table`, which is read as no alias. `svv_rls_relation`
+says `t` or `f` (a `char(1)`), and lists a table whose RLS is off but on for
+datashares.
 
 In order: detach, drop, create, alter, attach, then set each table's RLS, so a
 table switched on already has its policies. `sesame import` writes the section
 as the database has it. Lookup tables (`GRANT SELECT ... TO RLS POLICY`) and
 RLS on views aren't managed yet.
 
-Tested against oblako's redshift-local, whose RLS follows Redshift's
-documentation; not yet against Redshift Serverless.
+Tested against oblako's redshift-local, and against Redshift Serverless on
+2026-12-20 (`tests/aws/README.md`).
 
 ### Column privileges (0.2, both engines)
 

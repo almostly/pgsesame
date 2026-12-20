@@ -37,6 +37,7 @@ from pgsesame.ops import (
 from pgsesame.spec import Spec
 from pgsesame.state import RsRlsAttachment, RsRlsPolicy, State, qualify
 
+DEFAULT_ALIAS = "rls_table"
 POLICIES = "select polname, polalias, polatts, polqual from svv_rls_policy"
 ATTACHED = (
     "select relschema, relname, polname, grantee, granteekind "
@@ -57,14 +58,25 @@ class RlsError(Exception):
 # Reading
 # ---------------------------------------------------------------------------
 def _policy(name: str, alias: Any, columns: Any, predicate: Any) -> RsRlsPolicy:
-    """Return an RLS policy from svv_rls_policy's columns (polatts is JSON)."""
+    """Return an RLS policy from svv_rls_policy's columns (polatts is JSON).
+
+    A policy created without AS has the alias ``rls_table``, Redshift's default: read
+    as no alias, so a spec need not name it.
+    """
     atts = json.loads(columns) if isinstance(columns, str) else columns
     return RsRlsPolicy(
         name=name,
-        alias=alias or None,
+        alias=None if alias in (None, "", DEFAULT_ALIAS) else alias,
         columns=tuple((c["colname"], c["type"]) for c in atts or []),
         predicate=predicate or "",
     )
+
+
+def _on(value: Any) -> bool:
+    """Return svv_rls_relation's is_rls_on, a char(1) 't' or 'f' on Redshift."""
+    if isinstance(value, str):
+        return value.strip().lower() in ("t", "true")
+    return bool(value)
 
 
 def _grantee(grantee: str, kind: str) -> tuple[str, str]:
@@ -124,7 +136,7 @@ def _store(rows: dict[str, list[tuple[Any, ...]]], state: State) -> bool:
         )
     for schema, table, on, conjunction in rows["relations"]:
         state.rs_rls_tables[qualify(schema, table)] = (
-            bool(on),
+            _on(on),
             (conjunction or "and").strip().lower(),
         )
     return True
