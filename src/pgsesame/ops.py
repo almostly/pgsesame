@@ -1049,6 +1049,142 @@ class ReattachMaskingPolicy(_Attachment):
         return _detach(self)
 
 
+# ---------------------------------------------------------------------------
+# Redshift row-level security
+# ---------------------------------------------------------------------------
+class CreateRlsPolicy(_Replaceable):
+    """Create a Redshift RLS policy."""
+
+    order: ClassVar[int] = 77
+    op: Literal["create_rls_policy"] = "create_rls_policy"
+    name: str
+    columns: tuple[tuple[str, str], ...]
+    alias: str | None = None
+    using: Expression
+
+    def statement(self) -> sql.Composed:
+        """Return CREATE RLS POLICY ... [WITH (columns) [AS alias]] USING (predicate)."""
+        parts: list[sql.Composable] = [
+            sql.SQL("CREATE RLS POLICY {}").format(sql.Identifier(self.name))
+        ]
+        if self.columns:
+            parts.append(
+                sql.SQL("WITH ({})").format(
+                    sql.SQL(", ").join(
+                        sql.SQL("{} {}").format(sql.Identifier(n), _type(t))
+                        for n, t in self.columns
+                    )
+                )
+            )
+            if self.alias:
+                parts.append(sql.SQL("AS {}").format(sql.Identifier(self.alias)))
+        parts.append(sql.SQL("USING ({})").format(_expression(self.using)))
+        return sql.SQL(" ").join(parts)
+
+
+class AlterRlsPolicy(Operation):
+    """Change a Redshift RLS policy's predicate (its columns and alias stay)."""
+
+    kind: ClassVar[Kind] = "change"
+    order: ClassVar[int] = 78
+    op: Literal["alter_rls_policy"] = "alter_rls_policy"
+    name: str
+    using: Expression
+
+    def statement(self) -> sql.Composed:
+        """Return ALTER RLS POLICY ... USING (predicate)."""
+        return sql.SQL("ALTER RLS POLICY {} USING ({})").format(
+            sql.Identifier(self.name), _expression(self.using)
+        )
+
+
+class DropRlsPolicy(Operation):
+    """Drop a Redshift RLS policy (the middle of replacing one ALTER can't change)."""
+
+    kind: ClassVar[Kind] = "remove"
+    gate: ClassVar[Gate | None] = "drop"
+    order: ClassVar[int] = 76
+    op: Literal["drop_rls_policy"] = "drop_rls_policy"
+    name: str
+
+    def statement(self) -> sql.Composed:
+        """Return DROP RLS POLICY."""
+        return sql.SQL("DROP RLS POLICY {}").format(sql.Identifier(self.name))
+
+
+class _RlsAttachment(_Replaceable):
+    """A Redshift RLS policy attached to a table, for one grantee."""
+
+    policy: str
+    table: str
+    grantee: str
+    grantee_type: str
+
+
+class AttachRlsPolicy(_RlsAttachment):
+    """Attach a Redshift RLS policy to a table, for a user, a role or PUBLIC."""
+
+    order: ClassVar[int] = 79
+    op: Literal["attach_rls_policy"] = "attach_rls_policy"
+
+    def statement(self) -> sql.Composed:
+        """Return ATTACH RLS POLICY ... ON table TO ..."""
+        return sql.SQL("ATTACH RLS POLICY {} ON {} TO {}").format(
+            sql.Identifier(self.policy),
+            _table(self.table),
+            _mask_grantee(self.grantee, self.grantee_type),
+        )
+
+
+class DetachRlsPolicy(_RlsAttachment):
+    """Detach a Redshift RLS policy: the rows it showed, or hid, change for the grantee."""
+
+    kind: ClassVar[Kind] = "remove"
+    gate: ClassVar[Gate | None] = "revoke"
+    order: ClassVar[int] = 75
+    op: Literal["detach_rls_policy"] = "detach_rls_policy"
+
+    def statement(self) -> sql.Composed:
+        """Return DETACH RLS POLICY ... ON table FROM ..."""
+        return sql.SQL("DETACH RLS POLICY {} ON {} FROM {}").format(
+            sql.Identifier(self.policy),
+            _table(self.table),
+            _mask_grantee(self.grantee, self.grantee_type),
+        )
+
+
+class SetRowLevelSecurity(Operation):
+    """Turn a Redshift table's row-level security on or off, and say how policies combine.
+
+    Turning it off shows every row to everyone who can read the table: that needs
+    --allow-drop, as on PostgreSQL.
+    """
+
+    kind: ClassVar[Kind] = "change"
+    order: ClassVar[int] = 80  # last: its policies are attached first
+    op: Literal["set_row_level_security"] = "set_row_level_security"
+    table: str
+    enabled: bool
+    conjunction: Literal["and", "or"] = "and"
+
+    @property
+    def needs(self) -> Gate | None:
+        """Return drop for turning RLS off; nothing for on."""
+        return None if self.enabled else "drop"
+
+    def statement(self) -> sql.Composed:
+        """Return ALTER TABLE ... ROW LEVEL SECURITY ON CONJUNCTION TYPE ... (or OFF)."""
+        if not self.enabled:
+            return sql.SQL("ALTER TABLE {} ROW LEVEL SECURITY OFF").format(
+                _table(self.table)
+            )
+        return sql.SQL(
+            "ALTER TABLE {} ROW LEVEL SECURITY ON CONJUNCTION TYPE {}"
+        ).format(
+            _table(self.table), sql.SQL("OR" if self.conjunction == "or" else "AND")
+        )
+
+
 class AddToPublication(Operation):
     """Publish a table's changes (Supabase Realtime's supabase_realtime)."""
 
@@ -1114,6 +1250,12 @@ AnyOperation = Annotated[
     | AttachMaskingPolicy
     | DetachMaskingPolicy
     | ReattachMaskingPolicy
+    | CreateRlsPolicy
+    | AlterRlsPolicy
+    | DropRlsPolicy
+    | AttachRlsPolicy
+    | DetachRlsPolicy
+    | SetRowLevelSecurity
     | AddToPublication
     | RemoveFromPublication,
     Field(discriminator="op"),

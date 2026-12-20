@@ -367,6 +367,39 @@ class Masking(_Model):
     columns: dict[ColumnName, MaskedColumn] = Field(default_factory=dict)
 
 
+class RedshiftRlsPolicy(_Model):
+    """A Redshift RLS policy (CREATE RLS POLICY): the columns it reads, its predicate."""
+
+    columns: dict[Identifier, SqlType] = Field(
+        default_factory=dict,
+        description="The table columns the predicate reads, and their types (WITH).",
+    )
+    alias: Identifier | None = Field(
+        None, description="The name the predicate gives the table (AS alias)."
+    )
+    using: str = Field(description="Which rows a user it reaches sees.")
+
+
+class RedshiftRlsTable(_Model):
+    """Row-level security on one Redshift table: on or off, how policies combine, who."""
+
+    enabled: bool = Field(True, description="ROW LEVEL SECURITY ON.")
+    conjunction: Literal["and", "or"] = Field(
+        "and", description="How the policies reaching one user combine."
+    )
+    attach: dict[Identifier, list[Identifier]] = Field(
+        default_factory=dict,
+        description="Each policy, and the users and roles (or public) it reaches.",
+    )
+
+
+class RedshiftRls(_Model):
+    """Redshift row-level security: the policies, and the tables they protect."""
+
+    policies: dict[Identifier, RedshiftRlsPolicy] = Field(default_factory=dict)
+    tables: dict[TableName, RedshiftRlsTable] = Field(default_factory=dict)
+
+
 class Publication(_Model):
     """The tables a publication sends the changes of (Supabase Realtime's)."""
 
@@ -404,6 +437,7 @@ class Spec(_Model):
         default_factory=dict, description="Tables whose row-level security is managed."
     )
     masking: Masking | None = Field(None, description="Redshift dynamic data masking.")
+    rls: RedshiftRls | None = Field(None, description="Redshift row-level security.")
     publications: dict[Identifier, Publication] = Field(
         default_factory=dict,
         description="PostgreSQL publications whose tables are managed.",
@@ -688,6 +722,7 @@ def _check(spec: Spec) -> list[str]:
     problems += _check_rls(spec)
     problems += _check_publications(spec)
     problems += _check_masking(spec)
+    problems += _check_redshift_rls(spec)
     problems += _check_manage(spec)
     problems += _check_owners(spec)
     return problems
@@ -706,6 +741,8 @@ def _check_written(spec: Spec) -> list[str]:
     named = [("row_level_security", table) for table in spec.row_level_security]
     if spec.masking is not None:
         named += [("masking.columns", column) for column in spec.masking.columns]
+    if spec.rls is not None:
+        named += [("rls.tables", table) for table in spec.rls.tables]
     named += [
         (f"publications.{name}.tables", table)
         for name, publication in spec.publications.items()
@@ -772,6 +809,13 @@ def _check_case(spec: Spec) -> list[str]:
         for column, c in spec.masking.columns.items():
             named.append((f"masking.columns.{column}", column))
             named += [(f"masking.columns.{column}.inputs", n) for n in c.inputs or []]
+    if spec.rls is not None:
+        for name, policy in spec.rls.policies.items():
+            named.append((f"rls.policies.{name}", name))
+            named += [(f"rls.policies.{name}.columns", n) for n in policy.columns]
+            if policy.alias:
+                named.append((f"rls.policies.{name}.alias", policy.alias))
+        named += [("rls.tables", table) for table in spec.rls.tables]
     named += [("manage.schemas", n) for n in spec.manage.schemas]
     named += [("manage.prefixes", n) for n in spec.manage.prefixes]
     return [
@@ -787,7 +831,10 @@ def _check_rls(spec: Spec) -> list[str]:
     """Check the row-level security section: engine, roles and clauses per command."""
     problems: list[str] = []
     if spec.row_level_security and spec.engine == "redshift":
-        return ["row_level_security: Redshift's RLS policies come in a later version"]
+        return [
+            "row_level_security: PostgreSQL's; Redshift's RLS policies go in rls "
+            "(policies, and the tables they're attached to)"
+        ]
     if spec.row_level_security and spec.engine == "dsql":
         return ["row_level_security: Aurora DSQL has no row-level security"]
     for table, rls in spec.row_level_security.items():
@@ -892,6 +939,47 @@ def _check_masking(spec: Spec) -> list[str]:
             problems.append(
                 f"{where}: {', '.join(both)} can't be both unmasked and masked"
             )
+    return problems
+
+
+def _check_redshift_rls(spec: Spec) -> list[str]:
+    """Check the rls section: Redshift's, declared policies, users and roles."""
+    rls = spec.rls
+    if rls is None:
+        return []
+    if spec.engine != "redshift":
+        return [
+            "rls: Redshift's row-level security; on PostgreSQL use row_level_security"
+        ]
+    problems: list[str] = []
+    for name, policy in rls.policies.items():
+        if ";" in policy.using:
+            problems.append(
+                f"rls.policies.{name}.using: an expression can't contain ';'"
+            )
+        if policy.alias and not policy.columns:
+            problems.append(
+                f"rls.policies.{name}.alias: Redshift takes an alias only after "
+                "the columns (WITH (...) AS alias)"
+            )
+    for table, t in rls.tables.items():
+        where = f"rls.tables.{table}.attach"
+        for policy, grantees in t.attach.items():
+            if policy not in rls.policies:
+                problems.append(f"{where}.{policy}: not a declared policy")
+            if not grantees:
+                problems.append(f"{where}.{policy}: attached to no one")
+            for grantee in grantees:
+                p = spec.principals.get(grantee)
+                if grantee == "public":
+                    continue
+                if p is None:
+                    problems.append(f"{where}.{policy}: {grantee} is not declared")
+                elif p.type == "group":
+                    problems.append(
+                        f"{where}.{policy}: {grantee} is a group; Redshift attaches "
+                        "RLS policies to users and roles only"
+                    )
     return problems
 
 

@@ -43,7 +43,7 @@ from pgsesame.ops import (
     GrantSystem,
     Gate,
 )
-from pgsesame import masking
+from pgsesame import masking, redshift_rls
 from pgsesame.spec import ATTRIBUTES, PRIVILEGES, UNQUALIFIED, Spec, provider_managed
 from pgsesame.state import DefaultGrant, Identity, Membership, Privilege, State
 from pgsesame.state import parent, schema_of
@@ -157,6 +157,7 @@ def make(
     current: State,
     normalized: Normalized | None = None,
     masks: masking.Normalized | None = None,
+    rls: redshift_rls.Normalized | None = None,
 ) -> Plan:
     """Compare the spec with the current state and return the plan.
 
@@ -164,6 +165,7 @@ def make(
     own form (see ``postgres.normalize_policies``); without it the spec's text is
     compared as written. ``masks`` does the same for Redshift masking policies
     (see ``masking.normalize``); without it their expressions aren't compared.
+    ``rls`` does the same for Redshift RLS policies (``redshift_rls.normalize``).
     """
     plan = Plan(partial=not current.sees_everything)
     redshift = spec.engine == "redshift"
@@ -540,6 +542,17 @@ def make(
             current,
             masks,
             lambda name: "user" if identity(name) == "user" else "role",
+            problems,
+            plan.notes,
+        )
+    if spec.rls is not None:
+        plan.operations += redshift_rls.plan(
+            spec,
+            current,
+            rls,
+            lambda name: (
+                identity(name) if identity(name) in ("user", "group") else "role"
+            ),
             problems,
             plan.notes,
         )

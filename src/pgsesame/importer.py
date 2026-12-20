@@ -12,7 +12,8 @@ but that isn't selected is written as ``type: builtin``: referred to, never
 managed. With ``schemas``, only grants on objects in those schemas are written,
 and the spec says ``manage: {schemas: ...}``, so grants elsewhere stay out of
 its plans. Passwords are never written. On Redshift masking is written in
-pgsesame's model (see ``_masking``); row-level security is not imported yet.
+pgsesame's model (see ``_masking``), and row-level security as the database has
+it (see ``_redshift_rls``); PostgreSQL's row-level security is not imported yet.
 """
 
 from __future__ import annotations
@@ -107,6 +108,7 @@ def build(
     me: str | None = None,
     masking_visible: bool | None = None,
     external: set[str] | None = None,
+    rls_visible: bool | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """Return the spec (as data) that reproduces ``state``, and notes on what was left out.
 
@@ -295,6 +297,21 @@ def build(
                 for name in [*column.get("unmasked", []), *column.get("roles", {})]:
                     if name not in principals:
                         principals[name] = {"type": "builtin"}  # referred to
+    if rls_visible is False:
+        notes.append(
+            "rls: this user can't see RLS policies' attachments (needs superuser or "
+            "sys:secadmin), so none were imported; that says nothing about whether "
+            "there are any"
+        )
+    elif rls_visible:
+        section = _redshift_rls(state, in_scope)
+        if section["policies"] or section["tables"]:
+            spec["rls"] = section
+            for table in section["tables"].values():
+                for grantees in table.get("attach", {}).values():
+                    for name in grantees:
+                        if name != "public" and name not in principals:
+                            principals[name] = {"type": "builtin"}  # referred to
     if any(schema_of(t) not in platform_schemas for t, _ in state.policies):
         notes.append("row-level security isn't imported yet; add it by hand")
     if not state.reads_connection_limits:
@@ -304,6 +321,44 @@ def build(
         )
     notes += public_create_notes(state, schemas)
     return spec, sorted(set(notes))
+
+
+def _redshift_rls(state: State, in_scope: set[str]) -> dict[str, Any]:
+    """Return the rls section: the policies, and each protected table as it is.
+
+    With schemas, only the tables in them, and the policies attached there.
+    """
+    tables: dict[str, Any] = {}
+    names = set(state.rs_rls_tables) | {a.table for a in state.rs_rls_attachments}
+    for table in sorted(names):
+        if in_scope and schema_of(table) not in in_scope:
+            continue
+        on, conjunction = state.rs_rls_tables.get(table, (False, "and"))
+        entry: dict[str, Any] = {}
+        if not on:
+            entry["enabled"] = False
+        if conjunction != "and":
+            entry["conjunction"] = conjunction
+        attach: dict[str, list[str]] = defaultdict(list)
+        for a in sorted(state.rs_rls_attachments):
+            if a.table == table:
+                attach[a.policy].append(a.grantee)
+        if attach:
+            entry["attach"] = {p: sorted(g) for p, g in sorted(attach.items())}
+        tables[table] = entry
+    used = {p for t in tables.values() for p in t.get("attach", {})}
+    policies: dict[str, Any] = {}
+    for name, p in sorted(state.rs_rls_policies.items()):
+        if in_scope and name not in used:
+            continue
+        policy: dict[str, Any] = {}
+        if p.columns:
+            policy["columns"] = dict(p.columns)
+            if p.alias:
+                policy["alias"] = p.alias
+        policy["using"] = p.predicate
+        policies[name] = policy
+    return {"policies": policies, "tables": tables}
 
 
 def _masking(
