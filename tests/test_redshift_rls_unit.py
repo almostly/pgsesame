@@ -6,6 +6,7 @@ import pytest
 
 from pgsesame import redshift_rls
 from pgsesame.db import Connection
+from pgsesame.spec import parse
 from pgsesame.state import RsRlsAttachment, State
 
 
@@ -67,3 +68,26 @@ def test_a_database_without_the_rls_views_reads_as_none():
     assert redshift_rls.read_policies(db, State()) is None
     with pytest.raises(redshift_rls.RlsError, match="no RLS views"):
         redshift_rls.read(db, State())
+
+
+def test_a_builtin_grantee_that_is_a_group_is_refused():
+    spec = parse(
+        {
+            "version": 1,
+            "engine": "redshift",
+            "principals": {"g": {"type": "builtin"}},
+            "rls": {
+                "policies": {"p": {"using": "true"}},
+                "tables": {"s.t": {"attach": {"p": ["g"]}}},
+            },
+        }
+    )
+    state = State()
+    state.objects["tables"] = {"s.t"}
+    problems: list[str] = []
+    ops = redshift_rls.plan(spec, state, {}, lambda name: "group", problems, [])
+    assert ops == []
+    assert problems == [
+        "rls.tables.s.t.attach.p: g is a group; Redshift attaches RLS policies "
+        "to users and roles only"
+    ]

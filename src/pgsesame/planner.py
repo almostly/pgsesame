@@ -550,7 +550,9 @@ def make(
             spec,
             current,
             rls,
-            lambda name: "user" if identity(name) == "user" else "role",
+            lambda name: (
+                identity(name) if identity(name) in ("user", "group") else "role"
+            ),
             problems,
             plan.notes,
         )

@@ -20,7 +20,10 @@ created and attached again), which takes --allow-drop.
 from __future__ import annotations
 
 import json
+import secrets
 from typing import Any
+
+import psycopg
 
 from pgsesame import redshift
 from pgsesame.db import Connection, Database
@@ -182,29 +185,31 @@ def normalize(db: Connection, spec: Spec) -> Normalized | None:
     Over a direct connection that happens in a transaction that is always rolled
     back. Over the Data API the probes are created in one batch, read, and
     dropped (also when the read fails); never attached. If they can't be created,
-    None: the predicates aren't compared.
+    None: the predicates aren't compared. So too when a probe can't be read back:
+    a policy left out would go uncompared without a word.
     """
     wanted = sorted(wanted_policies(spec).items())
-    if isinstance(db, Database):
-        out: Normalized = {}
-        with db.conn.transaction(force_rollback=True), db.conn.cursor() as cur:
-            for i, (name, create) in enumerate(wanted):
-                probe = f"pgsesame_rls_probe_{i}"
-                cur.execute(create.model_copy(update={"name": probe}).statement())
-                row = cur.execute(
-                    "select polalias, polatts, polqual from svv_rls_policy "
-                    "where polname = %s",
-                    (probe,),
-                ).fetchone()
-                if row:
-                    out[name] = _policy(name, *row)
-        return out
-    if not wanted or not hasattr(db, "rows_many"):  # the Redshift Data API
-        return None
-    import secrets
-
+    # a random stem: no probe takes the name of a policy already there
     stem = f"pgsesame_rls_probe_{secrets.token_hex(4)}_"
     probes = {f"{stem}{i}": name for i, (name, _) in enumerate(wanted)}
+    if isinstance(db, Database):
+        out: Normalized = {}
+        try:
+            with db.conn.transaction(force_rollback=True), db.conn.cursor() as cur:
+                for probe, (name, create) in zip(probes, wanted):
+                    cur.execute(create.model_copy(update={"name": probe}).statement())
+                    row = cur.execute(
+                        "select polalias, polatts, polqual from svv_rls_policy "
+                        "where polname = %s",
+                        (probe,),
+                    ).fetchone()
+                    if row:
+                        out[name] = _policy(name, *row)
+        except psycopg.Error:  # can't create them here: compare nothing
+            return None
+        return out if len(out) == len(wanted) else None
+    if not wanted or not hasattr(db, "rows_many"):  # the Redshift Data API
+        return None
     creates = [
         create.model_copy(update={"name": probe}).statement()
         for probe, (_, create) in zip(probes, wanted)
@@ -220,16 +225,19 @@ def normalize(db: Connection, spec: Spec) -> Normalized | None:
         )
     finally:
         db.run([DropRlsPolicy(name=probe).statement() for probe in probes])
-    return {
-        probes[p]: _policy(probes[p], a, c, q) for p, a, c, q in rows if p in probes
-    }
+    out = {probes[p]: _policy(probes[p], a, c, q) for p, a, c, q in rows if p in probes}
+    return out if len(out) == len(wanted) else None
 
 
 # ---------------------------------------------------------------------------
 # Planning
 # ---------------------------------------------------------------------------
 def _wanted_attachments(spec: Spec, grantee_type) -> set[RsRlsAttachment]:
-    """Return the attachments the spec's tables ask for."""
+    """Return the attachments the spec's tables ask for.
+
+    ``grantee_type`` gives user, role, or group (a built-in name the database has
+    as a group), which plan refuses.
+    """
     assert spec.rls is not None
     return {
         RsRlsAttachment(
@@ -258,6 +266,13 @@ def plan(
     for table in sorted(spec.rls.tables):
         if table not in tables:
             problems.append(f"rls.tables.{table}: the table does not exist")
+    want = _wanted_attachments(spec, grantee_type)
+    for a in sorted(want):
+        if a.grantee_type == "group":
+            problems.append(
+                f"rls.tables.{a.table}.attach.{a.policy}: {a.grantee} is a group; "
+                "Redshift attaches RLS policies to users and roles only"
+            )
     if problems:
         return []
     ops: list[Operation] = []
@@ -284,13 +299,13 @@ def plan(
             ops.append(AlterRlsPolicy(name=name, using=create.using))
     if normalized is None and any(n in state.rs_rls_policies for n in wanted):
         notes.append(
-            "rls: policy predicates aren't compared: Redshift stores its own form, "
-            "read back from probe policies this user couldn't create (over the Data "
-            "API that needs redshift-data:BatchExecuteStatement)"
+            "rls: existing policies aren't compared (predicate, columns or alias): "
+            "Redshift stores its own form, read back from probe policies this user "
+            "couldn't create (over the Data API that needs "
+            "redshift-data:BatchExecuteStatement)"
         )
 
     managed = set(spec.rls.tables)
-    want = _wanted_attachments(spec, grantee_type)
     have = {a for a in state.rs_rls_attachments if a.table in managed}
     for a in sorted(a for a in state.rs_rls_attachments if a.policy in replaced):
         ops.append(_detach(a, replacing=True))

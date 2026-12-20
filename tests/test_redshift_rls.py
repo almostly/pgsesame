@@ -66,9 +66,10 @@ rls:
 def _cleanup(conn) -> None:
     """Drop the test schema (it takes the attachments), the policies and identities."""
     conn.execute("DROP SCHEMA IF EXISTS sesame_rls CASCADE")
+    # this file's policies only: CASCADE detaches them wherever they are
     for (name,) in conn.execute(
-        "select polname from svv_rls_policy where polname like 'sesame%' "
-        "or polname like 'pgsesame%'"
+        "select polname from svv_rls_policy where polname in ('sesame_sports', "
+        "'sesame_nba')"
     ).fetchall():
         conn.execute(f'DROP RLS POLICY "{name}" CASCADE')
     for stmt in [
@@ -134,6 +135,25 @@ def _attached(conn) -> set[tuple]:
             "where relschema = 'sesame_rls'"
         ).fetchall()
     )
+
+
+def _policies(conn) -> set[tuple]:
+    """Return this file's RLS policies: name, columns and predicate."""
+    return set(
+        conn.execute(
+            "select polname, polatts, polqual from svv_rls_policy "
+            "where polname like 'sesame%'"
+        ).fetchall()
+    )
+
+
+def _rls_on(conn) -> bool:
+    """Return whether sesame_rls.category has RLS on."""
+    row = conn.execute(
+        "select is_rls_on from svv_rls_relation "
+        "where relschema = 'sesame_rls' and relname = 'category'"
+    ).fetchone()
+    return row is not None and row[0] in (True, "t")
 
 
 def test_plan_apply_then_nothing_to_do(db, tmp_path):
@@ -205,9 +225,11 @@ def test_a_column_change_replaces_the_policy_with_allow_drop(db, tmp_path):
         "      columns: {catgroup: varchar(10)}\n      using: \"catgroup = 'Sports'\"",
         '      columns: {catid: int}\n      using: "catid < 3"',
     )
+    before = _policies(db)
     code, out = _sesame("apply", _spec(tmp_path, changed))
     assert "skipped: needs --allow-drop" in out  # replacing drops
     assert "nothing to apply" in out
+    assert _policies(db) == before
     code, out = _sesame("apply", _spec(tmp_path, changed), "--allow-drop")
     assert code == 0, out
     assert ("sesame_sports", "sesame_rls_analyst", "role") in _attached(db)
@@ -226,6 +248,7 @@ def test_an_attachment_left_out_is_detached_with_allow_revoke(db, tmp_path):
     assert (
         "skipped: needs --allow-revoke" in _sesame("apply", _spec(tmp_path, fewer))[1]
     )
+    assert ("sesame_nba", "sesame_rls_analyst", "role") in _attached(db)
     assert _sesame("apply", _spec(tmp_path, fewer), "--allow-revoke")[0] == 0
     assert _attached(db) == {("sesame_sports", "sesame_rls_analyst", "role")}
     # the policy itself isn't the spec's to drop: it stays, noted
@@ -239,6 +262,7 @@ def test_turning_rls_off_takes_allow_drop(db, tmp_path):
     code, out = _sesame("plan", _spec(tmp_path, off))
     assert 'ALTER TABLE "sesame_rls"."category" ROW LEVEL SECURITY OFF' in out
     assert "skipped: needs --allow-drop" in _sesame("apply", _spec(tmp_path, off))[1]
+    assert _rls_on(db)
     assert _sesame("apply", _spec(tmp_path, off), "--allow-drop")[0] == 0
     assert _alice_reads() == [1, 2, 3]
 
