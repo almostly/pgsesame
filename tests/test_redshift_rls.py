@@ -37,7 +37,7 @@ pytestmark = pytest.mark.skipif(
     not _has_rls(), reason="set PGSESAME_TEST_REDSHIFT_DSN to a Redshift with RLS"
 )
 
-ROLES = ("sesame_rls_analyst",)
+ROLES = ("sesame_rls_analyst", "sesame_rls_builder")
 USERS = ("sesame_rls_alice",)
 PASSWORD = "Abcdef12"
 SPEC = """
@@ -300,3 +300,61 @@ def test_import_writes_what_the_database_has_and_plans_nothing(db, tmp_path):
     assert rls["policies"]["sesame_nba"]["alias"] == "c"
     code, out = _sesame("plan", str(imported))
     assert code == 0, out
+
+
+def test_a_rebuilt_table_gets_its_policies_attached_again(db, tmp_path):
+    # dbt and other builders drop a table and create it again: the attachments
+    # and the table's RLS setting go with the old table, and the next plan
+    # puts them back
+    spec = _spec(tmp_path)
+    assert _sesame("apply", spec)[0] == 0
+    db.execute("GRANT ROLE sesame_rls_analyst TO sesame_rls_alice")
+    assert _alice_reads() == [1]
+    for stmt in [
+        "DROP TABLE sesame_rls.category",
+        "CREATE TABLE sesame_rls.category "
+        "(catid int, catgroup varchar(10), catname varchar(10))",
+        "INSERT INTO sesame_rls.category VALUES (1, 'Sports', 'NBA'), "
+        "(2, 'Sports', 'NHL'), (3, 'Concerts', 'Pop')",
+        "GRANT SELECT ON sesame_rls.category TO PUBLIC",
+    ]:
+        db.execute(stmt)
+    assert _attached(db) == set()
+    assert _alice_reads() == [1, 2, 3]  # unprotected until the next apply
+    code, out = _sesame("plan", spec)
+    assert code == 2, out
+    assert (
+        'ATTACH RLS POLICY "sesame_sports" ON "sesame_rls"."category" '
+        'TO ROLE "sesame_rls_analyst"' in out
+    )
+    assert "ROW LEVEL SECURITY ON CONJUNCTION TYPE AND" in out
+    assert "CREATE RLS POLICY" not in out  # the policies outlive the table
+    assert _sesame("apply", spec)[0] == 0
+    assert _alice_reads() == [1]
+    assert _sesame("plan", spec)[0] == 0
+
+
+IGNORE = SPEC.replace(
+    "  sesame_rls_analyst: {type: role}",
+    "  sesame_rls_analyst: {type: role}\n"
+    "  sesame_rls_builder: {type: role, system: [ignore rls]}",
+)
+
+
+def test_a_role_with_ignore_rls_reads_every_row(db, tmp_path):
+    # a builder such as dbt's reads the source rows whatever the policies say
+    spec = _spec(tmp_path, IGNORE)
+    code, out = _sesame("plan", spec)
+    assert code == 2, out
+    assert 'GRANT IGNORE RLS TO ROLE "sesame_rls_builder"' in out, out
+    assert _sesame("apply", spec)[0] == 0
+    assert _alice_reads() == []
+    db.execute("GRANT ROLE sesame_rls_builder TO sesame_rls_alice")
+    assert _alice_reads() == [1, 2, 3]
+    assert _sesame("plan", spec)[0] == 0
+
+    imported = tmp_path / "imported.yaml"
+    code, out = _sesame("import", "-o", str(imported))
+    assert code == 0, out
+    builder = yaml.safe_load(imported.read_text())["principals"]["sesame_rls_builder"]
+    assert builder["system"] == ["ignore rls"]

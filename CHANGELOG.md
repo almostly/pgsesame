@@ -11,6 +11,14 @@ versioned entries below.
 
 ## Unreleased
 
+## v0.11.0 (2026-12-21)
+
+### Added
+
+- **Redshift row-level security**: an `rls` section declares Redshift's RLS policies (the columns a predicate reads, an optional alias, the predicate) and, per table, whether RLS is on, how the policies reaching one user combine (`and`, `or`) and which users and roles (or `public`) each policy reaches. Plan emits CREATE, ALTER and DROP RLS POLICY, ATTACH and DETACH RLS POLICY per table and grantee, and ALTER TABLE ... ROW LEVEL SECURITY ON CONJUNCTION TYPE; import reads `svv_rls_policy`, `svv_rls_attached_policy` and `svv_rls_relation`. Predicates are compared in the form Redshift stores them, read back from probe policies that are always rolled back. A policy whose columns or alias change is replaced, and RLS is turned off, only with `--allow-drop`; a detachment needs `--allow-revoke`. Before, Redshift RLS could not be declared: 0.10.1 refused it.
+- **Redshift row-level security**: `system: [ignore rls]` on a role grants Redshift's IGNORE RLS, so a builder such as dbt's reads every row whatever the policies say. It is planned, applied and imported like the other system permissions. Tested against redshift-local.
+- **Redshift row-level security**: a table that is dropped and created again (dbt's table materialization) loses its attachments and its RLS setting, and the next plan attaches the policies again and switches RLS back on. Tested against oblako's redshift-local only: re-attaching after a drop-and-recreate has not been tested on Amazon Redshift yet.
+
 ## v0.10.1 (2026-12-06)
 
 ### Fixed
