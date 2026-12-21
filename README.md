@@ -479,6 +479,45 @@ the same way. Only superusers and `sys:secadmin` can read a policy's
 expression, but the user who created it can see the statement in their own
 query history.
 
+On Redshift, row-level security goes in `rls`: the policies, and for each table
+whether RLS is on, how the policies reaching one user combine (`and` or `or`), and
+which users and roles (or `public`) each policy reaches. A role that has to read
+every row, such as the one dbt builds as, gets Redshift's `ignore rls` system
+permission:
+
+```yaml
+principals:
+  analyst: {type: role}
+  builder: {type: role, system: [ignore rls]}   # GRANT IGNORE RLS TO ROLE builder
+rls:
+  policies:
+    no_staff_rows:
+      columns: {is_staff: boolean}
+      using: "not is_staff"
+  tables:
+    analytics.loans:
+      conjunction: and
+      attach:
+        no_staff_rows: [analyst]
+```
+
+That is CREATE RLS POLICY, ATTACH RLS POLICY per table and grantee, and ALTER
+TABLE ... ROW LEVEL SECURITY ON CONJUNCTION TYPE. pgsesame manages the policies
+the spec declares, every attachment on the tables it lists and those tables' RLS
+setting; other policies and tables are left alone. With RLS on, a user no
+attached policy reaches sees no rows. Predicates are compared in the form
+Redshift stores them, read back from probe policies that are always rolled back.
+A changed predicate is an ALTER; a policy whose columns or alias change is
+replaced, with `--allow-drop`, as is turning RLS off; a detachment needs
+`--allow-revoke`. Import reads `svv_rls_policy`, `svv_rls_attached_policy` and
+`svv_rls_relation`. On PostgreSQL, policies go in `row_level_security` instead.
+
+A table that is dropped and created again loses its attachments and its RLS
+setting, and until the next apply it shows every row to everyone it is granted
+to; the policies themselves stay. The next plan attaches them again and switches
+RLS back on, so run apply after a rebuild, or build into a table that is never
+dropped.
+
 Ownership is declared on the owner, and planned as `ALTER ... OWNER TO` for the
 objects it lists (`schema.*` for every table in a schema). Objects the spec
 doesn't list keep their owner; an owner's privileges on its own objects are
@@ -652,7 +691,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: plan
-        uses: almostly/pgsesame@v0.10.1
+        uses: almostly/pgsesame@v0.11.0
         with: {command: plan, spec: permissions.yaml}
 
   apply:
@@ -662,7 +701,7 @@ jobs:
     environment: production
     env: {SESAME_DSN: "${{ secrets.SESAME_DSN }}"}
     steps:
-      - uses: almostly/pgsesame@v0.10.1
+      - uses: almostly/pgsesame@v0.11.0
         with: {command: apply, change-set-sha256: "${{ needs.plan.outputs.sha256 }}"}
 ```
 
